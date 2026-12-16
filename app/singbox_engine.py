@@ -1,453 +1,925 @@
-import json
 import os
-import subprocess
 import sys
-import threading
+import json
 import time
+import ctypes
+import socket
+import threading
+import subprocess
+from collections import deque
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
-
 import requests
 
-from app.proxy_tester import check_tcp_reachable
+try:
+    import psutil
+    HAS_PSUTIL = True
+except Exception:
+    HAS_PSUTIL = False
 
+if os.name == "nt":
+    try:
+        import winreg
+    except Exception:
+        winreg = None
+else:
+    winreg = None
 
-# Prevent infinite routing loops when user connects to a local proxy client
+APP_NAME = "ProxyNet"
+APP_VERSION = "1.2.1"
+
+PERSIAN_COUNTRIES = {
+    "DE": "آلمان", "NL": "هلند", "US": "ایالات متحده آمریکا", "GB": "انگلستان",
+    "UK": "انگلستان", "FR": "فرانسه", "FI": "فنلاند", "SE": "سوئد", "CH": "سوئیس",
+    "AT": "اتریش", "TR": "ترکیه", "AE": "امارات متحده عربی", "CA": "کانادا",
+    "SG": "سنگاپور", "JP": "ژاپن", "KR": "کره جنوبی", "AU": "استرالیا",
+    "IT": "ایتالیا", "ES": "اسپانیا", "PL": "لهستان", "RO": "رومانی",
+    "BG": "بلغارستان", "CZ": "جمهوری چک", "IE": "ایرلند", "NO": "نروژ",
+    "DK": "دانمارک", "BE": "بلژیک", "LU": "لوکزامبورگ", "RU": "روسیه",
+    "UA": "اوکراین", "KZ": "قزاقستان", "AM": "ارمنستان", "GE": "گرجستان",
+    "AZ": "آذربایجان", "IN": "هند", "HK": "هنگ‌کنگ", "TW": "تایوان",
+    "MY": "مالزی", "BR": "برزیل", "MX": "مکزیک", "ZA": "آفریقای جنوبی",
+    "IR": "ایران", "IQ": "عراق", "BH": "بحرین", "QA": "قطر",
+    "SA": "عربستان سعودی", "OM": "عمان", "KW": "کویت", "GR": "یونان",
+    "PT": "پرتغال", "HU": "مجارستان", "MD": "مولداوی", "LV": "لتونی",
+    "LT": "لیتوانی", "EE": "استونی"
+}
+
 ANTI_LOOP_PROCESSES = [
-    "sing-box.exe",
+    "ProxyNet.exe",
     "ProxyBridgePro.exe",
-    "xray.exe",
+    "sing-box.exe",
     "v2ray.exe",
-    "v2rayN.exe",
-    "Hiddify.exe",
-    "HiddifyCli.exe",
-    "mihomo.exe",
+    "xray.exe",
     "clash.exe",
-    "clash-meta.exe",
-    "clash-verge.exe",
-    "nekobox.exe",
-    "nekobox_core.exe",
     "nekoray.exe",
-    "privoxy.exe",
-    "tor.exe",
+    "nekobox.exe"
 ]
 
-RULE_SET_URLS = {
-    "geoip-ir.srs": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ir.srs",
-    "geosite-ir.srs": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-ir.srs",
-    "geosite-ads.srs": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs",
+DEFAULT_CONFIG = {
+    "proxy_type": "http",
+    "proxy_host": "192.168.1.102",
+    "proxy_port": 8080,
+    "proxy_user": "",
+    "proxy_pass": "",
+    "tun_mode": True,
+    "bypass_iran": True,
+    "ad_block": True,
+    "dns_leak_protection": True,
+    "kill_switch": False,
+    "auto_reconnect": True,
+    "auto_connect_on_launch": False,
+    "start_with_windows": False,
+    "minimize_to_tray": True,
+    "bypass_apps": [
+        "chrome.exe",
+        "IDMan.exe"
+    ]
 }
 
 
-def get_resource_root() -> Path:
+def get_base_dir() -> Path:
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
         return Path(sys._MEIPASS)
     return Path(__file__).resolve().parent.parent
 
 
-class SingBoxEngine:
-    def __init__(self, data_dir: Path, on_status_change: Optional[Callable[[Dict[str, Any]], None]] = None):
-        self.data_dir = data_dir
-        self.rules_dir = self.data_dir / "rules"
-        self.rules_dir.mkdir(parents=True, exist_ok=True)
-        self.config_path = self.data_dir / "singbox_runtime.json"
-        self.cache_db_path = self.data_dir / "cache.db"
-        self.log_path = self.data_dir / "singbox.log"
+def get_data_dir() -> Path:
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        p = Path(appdata) / APP_NAME
+    else:
+        p = Path.home() / f".{APP_NAME.lower()}"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
 
-        self.process: Optional[subprocess.Popen] = None
-        self.status: str = "disconnected"  # disconnected | connecting | connected | killswitch_triggered | error
-        self.last_error: str = ""
-        self.active_settings: Optional[Dict[str, Any]] = None
-        self.active_preset: Optional[Dict[str, Any]] = None
-        self.connected_since: Optional[float] = None
 
-        self._lock = threading.Lock()
-        self._stop_watchdog = threading.Event()
-        self._watchdog_thread: Optional[threading.Thread] = None
-        self._on_status_change = on_status_change
+def is_admin() -> bool:
+    if os.name != "nt":
+        return True
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
 
-        self._ensure_local_rules()
 
-    def _get_singbox_binary(self) -> Path:
-        root = get_resource_root()
-        candidates = [
-            root / "assets" / "core" / "sing-box.exe",
-            Path.cwd() / "assets" / "core" / "sing-box.exe",
-            root / "sing-box.exe",
-        ]
-        for c in candidates:
-            if c.exists():
-                return c
-        return candidates[0]
-
-    def _ensure_local_rules(self) -> None:
-        bundled_dir = get_resource_root() / "assets" / "rules"
-        for filename in RULE_SET_URLS:
-            dst = self.rules_dir / filename
-            src = bundled_dir / filename
-            if not dst.exists() and src.exists():
-                dst.write_bytes(src.read_bytes())
-
-    def update_rule_sets(self, use_proxy_preset: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        proxies = None
-        if use_proxy_preset:
-            proto = use_proxy_preset.get("protocol", "socks")
-            host = use_proxy_preset.get("host", "127.0.0.1")
-            port = use_proxy_preset.get("port", 8080)
-            u = use_proxy_preset.get("username", "")
-            p = use_proxy_preset.get("password", "")
-            auth = f"{u}:{p}@" if u else ""
-            url = f"{'socks5h' if proto == 'socks' else 'http'}://{auth}{host}:{port}"
-            proxies = {"http": url, "https": url}
-
-        updated = []
-        errors = []
-        for filename, url in RULE_SET_URLS.items():
+def find_free_local_port(preferred: int = 10808) -> int:
+    for port in [preferred] + list(range(10809, 10899)):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
-                resp = requests.get(url, proxies=proxies, timeout=15)
-                resp.raise_for_status()
-                (self.rules_dir / filename).write_bytes(resp.content)
-                updated.append(filename)
-            except Exception as exc:
-                errors.append(f"{filename}: {exc}")
-        return {"ok": len(errors) == 0, "updated": updated, "errors": errors}
+                s.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                continue
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
-    def build_config(
-        self,
-        settings: Dict[str, Any],
-        preset: Dict[str, Any],
-        killswitch_lockdown: bool = False,
-    ) -> Dict[str, Any]:
-        features = settings.get("features", {})
-        kill_switch = bool(features.get("kill_switch", True))
-        dns_leak = bool(features.get("dns_leak_protection", True))
-        ad_blocker = bool(features.get("ad_blocker", True))
-        direct_iran = bool(features.get("direct_iran", True))
-        lan_bypass = bool(features.get("lan_bypass", True))
-        block_quic_on_http = bool(features.get("block_quic_on_http", True))
 
-        dns_cfg = settings.get("dns", {})
-        remote_dns = dns_cfg.get("remote_dns", "https://1.1.1.1/dns-query")
-        direct_dns = dns_cfg.get("direct_dns", "8.8.8.8")
-        clash_port = int(settings.get("clash_api_port", 19090))
+def format_speed(bps: float) -> str:
+    if bps < 1024:
+        return f"{int(bps)} B/s"
+    if bps < 1024 * 1024:
+        return f"{bps / 1024:.1f} KB/s"
+    return f"{bps / (1024 * 1024):.2f} MB/s"
 
-        proto = str(preset.get("protocol", "socks")).lower()
-        proxy_outbound: Dict[str, Any] = {
-            "type": "http" if proto == "http" else "socks",
-            "tag": "proxy",
-            "server": str(preset.get("host", "127.0.0.1")).strip(),
-            "server_port": int(preset.get("port", 8080)),
+
+class ProxyNetEngine:
+    def __init__(self, on_state_change=None):
+        self.base_dir = get_base_dir()
+        self.data_dir = get_data_dir()
+        self.config_path = self.data_dir / "settings.json"
+        self.runtime_cfg_path = self.data_dir / "singbox_runtime.json"
+        self.core_log_path = self.data_dir / "singbox.log"
+        self.singbox_bin = self.base_dir / "assets" / "core" / "sing-box.exe"
+        self.wintun_dll = self.base_dir / "assets" / "core" / "wintun.dll"
+        self.rules_dir = self.base_dir / "assets" / "rules"
+
+        self.on_state_change = on_state_change
+        self._lock = threading.RLock()
+        self._process = None
+        self._log_file_handle = None
+        self._active_mixed_port = 10808
+        self._active_mode = "TUN"
+        self._sys_proxy_applied = False
+        self._prev_sys_proxy = None
+
+        self._status = "disconnected"
+        self._status_message = "آماده اتصال"
+        self._last_diagnosis = ""
+        self._log_tail = deque(maxlen=60)
+        self._reconnect_attempt = 0
+        self._manual_disconnect = True
+        self._stop_threads = threading.Event()
+        self._cancel_reconnect = threading.Event()
+
+        self.speed_info = {
+            "down_bps": 0,
+            "up_bps": 0,
+            "down_text": "0 B/s",
+            "up_text": "0 B/s"
         }
-        if proto == "socks":
-            proxy_outbound["version"] = "5"
-        if preset.get("username"):
-            proxy_outbound["username"] = str(preset["username"])
-            proxy_outbound["password"] = str(preset.get("password", ""))
+        self._last_net_sample = None
 
-        # Rule sets (use local .srs when available, otherwise remote)
-        rule_sets: List[Dict[str, Any]] = []
-        active_rs_tags = set()
+        self.geo_info = {
+            "ip": "---",
+            "country_code": "",
+            "country_name_fa": "نامشخص",
+            "country_name_en": "",
+            "city": "",
+            "ping_ms": 0,
+            "detecting": False
+        }
 
-        def register_rule_set(tag: str, filename: str) -> None:
-            local_file = self.rules_dir / filename
-            if local_file.exists() and local_file.stat().st_size > 0:
-                rule_sets.append(
-                    {
-                        "tag": tag,
-                        "type": "local",
-                        "format": "binary",
-                        "path": str(local_file),
-                    }
+        self.settings = self._load_settings()
+        self._monitor_thread = threading.Thread(target=self._connection_watchdog_loop, daemon=True)
+        self._monitor_thread.start()
+
+    def _append_log(self, line: str):
+        ts = time.strftime("%H:%M:%S")
+        entry = f"[{ts}] {line}"
+        with self._lock:
+            self._log_tail.append(entry)
+
+    def get_diagnostic_logs(self) -> str:
+        disk_tail = ""
+        if self.core_log_path.exists():
+            try:
+                lines = self.core_log_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+                disk_tail = "\n".join(lines[-40:])
+            except Exception:
+                pass
+        with self._lock:
+            mem_tail = "\n".join(self._log_tail)
+        parts = []
+        if mem_tail:
+            parts.append("=== گزارش داخلی ProxyNet ===\n" + mem_tail)
+        if disk_tail:
+            parts.append("=== گزارش هسته sing-box ===\n" + disk_tail)
+        return "\n\n".join(parts) if parts else "هنوز گزارشی ثبت نشده است."
+
+    def _load_settings(self) -> dict:
+        cfg = dict(DEFAULT_CONFIG)
+        if self.config_path.exists():
+            try:
+                saved = json.loads(self.config_path.read_text(encoding="utf-8"))
+                if isinstance(saved, dict):
+                    cfg.update(saved)
+            except Exception:
+                pass
+        cfg["start_with_windows"] = self.is_windows_startup_enabled()
+        return cfg
+
+    def save_settings(self, new_settings: dict) -> dict:
+        with self._lock:
+            old_startup = self.settings.get("start_with_windows", False)
+            old_ks = self.settings.get("kill_switch", False)
+            self.settings.update(new_settings)
+            try:
+                self.settings["proxy_port"] = int(self.settings.get("proxy_port", 8080))
+            except Exception:
+                self.settings["proxy_port"] = 8080
+
+            if "start_with_windows" in new_settings and new_settings["start_with_windows"] != old_startup:
+                ok, _ = self.set_windows_startup(bool(new_settings["start_with_windows"]))
+                if not ok:
+                    self.settings["start_with_windows"] = self.is_windows_startup_enabled()
+
+            if "kill_switch" in new_settings and new_settings["kill_switch"] != old_ks:
+                if self._status in ("connected", "reconnecting"):
+                    self._apply_kill_switch(bool(new_settings["kill_switch"]))
+                elif not new_settings["kill_switch"]:
+                    self._apply_kill_switch(False)
+
+            try:
+                self.config_path.write_text(
+                    json.dumps(self.settings, ensure_ascii=False, indent=2),
+                    encoding="utf-8"
                 )
+            except Exception:
+                pass
+        self._notify()
+        return dict(self.settings)
+
+    def _notify(self):
+        if callable(self.on_state_change):
+            try:
+                self.on_state_change(self.get_full_state())
+            except Exception:
+                pass
+
+    def get_full_state(self) -> dict:
+        with self._lock:
+            return {
+                "app_name": APP_NAME,
+                "version": APP_VERSION,
+                "status": self._status,
+                "status_message": self._status_message,
+                "last_diagnosis": self._last_diagnosis,
+                "active_mode": self._active_mode,
+                "is_admin": is_admin(),
+                "reconnect_attempt": self._reconnect_attempt,
+                "settings": dict(self.settings),
+                "geo": dict(self.geo_info),
+                "speed": dict(self.speed_info)
+            }
+
+    # ---------------- اجرای خودکار با ویندوز (Task Scheduler) ----------------
+    def _get_executable_command(self) -> str:
+        if getattr(sys, "frozen", False):
+            exe = sys.executable
+            return f'"{exe}" --minimized'
+        python_exe = sys.executable
+        main_script = str(Path(__file__).resolve().parent / "main.py")
+        return f'"{python_exe}" "{main_script}" --minimized'
+
+    def is_windows_startup_enabled(self) -> bool:
+        if os.name != "nt":
+            return bool(self.settings.get("start_with_windows", False))
+        try:
+            res = subprocess.run(
+                ["schtasks", "/Query", "/TN", "ProxyNet_AutoStart"],
+                capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW
+            )
+            return res.returncode == 0
+        except Exception:
+            return False
+
+    def set_windows_startup(self, enable: bool):
+        if os.name != "nt":
+            return True, "OK"
+        task_name = "ProxyNet_AutoStart"
+        try:
+            if enable:
+                cmd_str = self._get_executable_command()
+                res = subprocess.run(
+                    ["schtasks", "/Create", "/TN", task_name, "/TR", cmd_str, "/SC", "ONLOGON", "/RL", "HIGHEST", "/F"],
+                    capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW
+                )
+                return (res.returncode == 0), (res.stderr or res.stdout or "OK")
             else:
-                rule_sets.append(
-                    {
-                        "tag": tag,
-                        "type": "remote",
-                        "format": "binary",
-                        "url": RULE_SET_URLS[filename],
-                        "download_detour": "proxy" if not killswitch_lockdown else "direct",
-                    }
+                subprocess.run(
+                    ["schtasks", "/Delete", "/TN", task_name, "/F"],
+                    capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW
                 )
-            active_rs_tags.add(tag)
+                return True, "OK"
+        except Exception as e:
+            return False, str(e)
 
-        if ad_blocker:
-            register_rule_set("geosite-ads", "geosite-ads.srs")
-        if direct_iran:
-            register_rule_set("geosite-ir", "geosite-ir.srs")
-            register_rule_set("geoip-ir", "geoip-ir.srs")
+    # ---------------- Kill Switch و System Proxy Fallback ----------------
+    def _apply_kill_switch(self, enable: bool):
+        if os.name != "nt":
+            return
+        rules = ("ProxyNet_KillSwitch_BlockAll", "ProxyNet_KillSwitch_AllowProxy", "ProxyNet_KillSwitch_AllowCore")
+        try:
+            for r in rules:
+                subprocess.run(
+                    ["netsh", "advfirewall", "firewall", "delete", "rule", f"name={r}"],
+                    capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW
+                )
+            if enable:
+                host = self.settings.get("proxy_host", "192.168.1.102")
+                port = int(self.settings.get("proxy_port", 8080))
+                subprocess.run(
+                    ["netsh", "advfirewall", "firewall", "add", "rule",
+                     f"name={rules[1]}", "dir=out", "action=allow", "protocol=TCP",
+                     f"remoteip={host}", f"remoteport={port}"],
+                    capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW
+                )
+                if self.singbox_bin.exists():
+                    subprocess.run(
+                        ["netsh", "advfirewall", "firewall", "add", "rule",
+                         f"name={rules[2]}", "dir=out", "action=allow", f"program={self.singbox_bin}"],
+                        capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW
+                    )
+                subprocess.run(
+                    ["netsh", "advfirewall", "firewall", "add", "rule",
+                     f"name={rules[0]}", "dir=out", "action=block", "remoteip=any", "profile=any"],
+                    capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW
+                )
+        except Exception:
+            pass
 
-        # Bypass processes (user-selected + anti-loop)
-        user_bypass = [a.strip() for a in settings.get("bypass_apps", []) if a and a.strip()]
-        all_bypass_procs = sorted(list(set(ANTI_LOOP_PROCESSES + user_bypass)), key=str.lower)
+    def _set_windows_system_proxy(self, enable: bool, port: int = 10808):
+        if os.name != "nt" or winreg is None:
+            return
+        subkey = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, subkey, 0, winreg.KEY_READ | winreg.KEY_WRITE) as key:
+                if enable:
+                    if not self._sys_proxy_applied:
+                        try:
+                            old_en, _ = winreg.QueryValueEx(key, "ProxyEnable")
+                        except Exception:
+                            old_en = 0
+                        try:
+                            old_srv, _ = winreg.QueryValueEx(key, "ProxyServer")
+                        except Exception:
+                            old_srv = ""
+                        self._prev_sys_proxy = (old_en, old_srv)
+                    winreg.SetValueEx(key, "ProxyEnable", 0, winreg.REG_DWORD, 1)
+                    winreg.SetValueEx(key, "ProxyServer", 0, winreg.REG_SZ, f"127.0.0.1:{port}")
+                    winreg.SetValueEx(key, "ProxyOverride", 0, winreg.REG_SZ, "localhost;127.*;10.*;192.168.*;*.ir;<local>")
+                    self._sys_proxy_applied = True
+                elif self._sys_proxy_applied:
+                    old_en, old_srv = self._prev_sys_proxy or (0, "")
+                    winreg.SetValueEx(key, "ProxyEnable", 0, winreg.REG_DWORD, int(old_en))
+                    winreg.SetValueEx(key, "ProxyServer", 0, winreg.REG_SZ, str(old_srv))
+                    self._sys_proxy_applied = False
+            try:
+                internet_set_option = ctypes.windll.Wininet.InternetSetOptionW
+                internet_set_option(0, 39, 0, 0)
+                internet_set_option(0, 37, 0, 0)
+            except Exception:
+                pass
+        except Exception:
+            pass
 
-        # DNS section
-        dns_rules: List[Dict[str, Any]] = [
-            {"outbound": "any", "server": "dns-direct"},
-        ]
-        if ad_blocker and "geosite-ads" in active_rs_tags:
-            dns_rules.append({"rule_set": ["geosite-ads"], "server": "dns-block", "disable_cache": True})
-        if user_bypass:
-            dns_rules.append({"process_name": user_bypass, "server": "dns-direct"})
-        if direct_iran and "geosite-ir" in active_rs_tags:
-            dns_rules.append({"rule_set": ["geosite-ir"], "server": "dns-direct"})
+    # ---------------- پاکسازی و عیب‌یابی هوشمند ----------------
+    def _cleanup_orphan_singbox(self):
+        if os.name != "nt" or not HAS_PSUTIL:
+            return
+        my_bin = str(self.singbox_bin).lower()
+        for proc in psutil.process_iter(["pid", "name", "exe"]):
+            try:
+                name = (proc.info.get("name") or "").lower()
+                exe = (proc.info.get("exe") or "").lower()
+                if name == "sing-box.exe" and (not exe or my_bin in exe or "proxynet" in exe):
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=2)
+                    except Exception:
+                        proc.kill()
+            except Exception:
+                continue
 
-        custom_direct_domains = [d.strip() for d in settings.get("custom_direct_domains", []) if d.strip()]
-        custom_block_domains = [d.strip() for d in settings.get("custom_block_domains", []) if d.strip()]
+    def _read_recent_core_error(self) -> str:
+        if not self.core_log_path.exists():
+            return ""
+        try:
+            lines = [ln.strip() for ln in self.core_log_path.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip()]
+            for ln in reversed(lines[-25:]):
+                low = ln.lower()
+                if "fatal" in low or "error" in low or "failed" in low:
+                    return ln
+            return lines[-1] if lines else ""
+        except Exception:
+            return ""
 
-        if custom_block_domains:
-            dns_rules.append({"domain_suffix": custom_block_domains, "server": "dns-block", "disable_cache": True})
-        if custom_direct_domains:
-            dns_rules.append({"domain_suffix": custom_direct_domains, "server": "dns-direct"})
+    def _diagnose_error_fa(self, raw_error: str) -> str:
+        low = (raw_error or "").lower()
+        if not self.singbox_bin.exists():
+            return "فایل هسته sing-box.exe پیدا نشد (احتمالاً Windows Defender آن را قرنطینه کرده است؛ پوشه برنامه را در استثنای آنتی‌ویروس قرار دهید)."
+        if "access is denied" in low or "permission" in low or "privilege" in low or not is_admin():
+            return "دسترسی ادمین ویندوز (UAC) تایید نشده است؛ برای حالت TUN برنامه را با Run as Administrator اجرا کنید."
+        if "wintun" in low or "configure tun" in low or "create tun" in low or "cannot create a file" in low:
+            return "تداخل در کارت شبکه مجازی WinTUN (احتمالاً VPN دیگری باز است یا درایور آزاد نشده بود)."
+        if "address already in use" in low or "only one usage" in low or "bind:" in low:
+            return "تداخل پورت محلی با برنامه دیگر (برنامه به‌صورت خودکار پورت آزاد دیگری انتخاب می‌کند)."
+        if "rule-set" in low or "rule_set" in low or "unsupported" in low or "decode" in low:
+            return "ناسازگاری در فایل‌های لیست ایران/تبلیغات (برنامه خودکار بدون لیست خراب اجرا می‌شود)."
+        if "timeout" in low or "refused" in low or "unreachable" in low:
+            return "پروکسی مبدأ پاسخ نداد؛ مطمئن شوید روی دستگاه پروکسی گزینه Allow LAN فعال است."
+        if raw_error:
+            return f"علت فنی هسته: {raw_error[:160]}"
+        return "هسته sing-box بدون پیام متوقف شد (بررسی آنتی‌ویروس یا دسترسی ادمین پیشنهاد می‌شود)."
 
-        dns_final = "dns-block" if killswitch_lockdown else ("dns-proxy" if dns_leak else "dns-direct")
+    def run_self_diagnostics(self) -> dict:
+        checks = []
+        checks.append(("فایل هسته sing-box.exe", self.singbox_bin.exists(), "موجود است" if self.singbox_bin.exists() else "حذف یا قرنطینه شده"))
+        checks.append(("درایور WinTUN (wintun.dll)", self.wintun_dll.exists(), "موجود است" if self.wintun_dll.exists() else "حذف یا قرنطینه شده"))
+        adm = is_admin()
+        checks.append(("دسترسی ادمین ویندوز (UAC)", adm, "فعال" if adm else "غیرفعال (حالت جایگزین System Proxy استفاده می‌شود)"))
+        ok_up, ms = self.check_upstream_reachable(timeout=3.0)
+        host = self.settings.get("proxy_host", "192.168.1.102")
+        port = self.settings.get("proxy_port", 8080)
+        checks.append((f"دسترسی به پروکسی ({host}:{port})", ok_up, f"پاسخ‌گو ({ms} ms)" if ok_up else "پاسخ نمی‌دهد (Allow LAN یا آی‌پی را چک کنید)"))
 
-        dns_block: Dict[str, Any] = {
-            "servers": [
-                {
-                    "tag": "dns-proxy",
-                    "address": remote_dns,
-                    "detour": "proxy",
-                },
-                {
-                    "tag": "dns-direct",
-                    "address": direct_dns,
-                    "detour": "direct",
-                },
-                {
-                    "tag": "dns-block",
-                    "address": "rcode://success",
-                },
-            ],
-            "rules": dns_rules,
-            "final": dns_final,
-            "strategy": "prefer_ipv4",
-            "independent_cache": True,
+        self._cleanup_orphan_singbox()
+        port_free = find_free_local_port(10808)
+        checks.append(("پورت محلی آزاد", True, f"پورت {port_free} آماده است"))
+
+        summary_lines = [f"{'✔' if ok else '✖'} {name}: {detail}" for name, ok, detail in checks]
+        return {
+            "ok": all(ok for _, ok, _ in checks[:2]) and ok_up,
+            "summary": "\n".join(summary_lines),
+            "logs": self.get_diagnostic_logs()
         }
 
-        # Route rules
-        route_rules: List[Dict[str, Any]] = [
+    # ---------------- ساخت کانفیگ مقاوم sing-box v1.10.7 ----------------
+    def build_singbox_config(self, use_tun=True, tun_stack="gvisor", mixed_port=10808, use_rule_sets=True, tun_name="ProxyNetTUN") -> dict:
+        ptype = self.settings.get("proxy_type", "http").lower()
+        host = self.settings.get("proxy_host", "192.168.1.102").strip()
+        port = int(self.settings.get("proxy_port", 8080))
+        user = self.settings.get("proxy_user", "").strip()
+        pwd = self.settings.get("proxy_pass", "").strip()
+
+        outbound_proxy = {
+            "type": "socks" if ptype in ("socks", "socks5") else "http",
+            "tag": "proxy",
+            "server": host,
+            "server_port": port
+        }
+        if user:
+            outbound_proxy["username"] = user
+            outbound_proxy["password"] = pwd
+
+        inbounds = [
+            {
+                "type": "mixed",
+                "tag": "mixed-in",
+                "listen": "127.0.0.1",
+                "listen_port": int(mixed_port),
+                "sniff": True
+            }
+        ]
+        if use_tun and self.settings.get("tun_mode", True):
+            inbounds.insert(0, {
+                "type": "tun",
+                "tag": "tun-in",
+                "interface_name": tun_name,
+                "address": ["172.19.0.1/30"],
+                "mtu": 1400,
+                "auto_route": True,
+                "strict_route": False,
+                "stack": tun_stack,
+                "sniff": True
+            })
+
+        rules = [
             {"protocol": "dns", "outbound": "dns-out"},
-            {"process_name": all_bypass_procs, "outbound": "direct"},
+            {"ip_is_private": True, "outbound": "direct"}
         ]
 
-        if lan_bypass:
-            route_rules.append({"ip_is_private": True, "outbound": "direct"})
+        # پروکسی HTTP از UDP پشتیبانی نمی‌کند؛ مسدود کردن تمیز UDP غیرمحلی مانع خطا و کرش هسته می‌شود
+        if outbound_proxy["type"] == "http":
+            rules.append({"network": "udp", "outbound": "block"})
 
-        if ad_blocker and "geosite-ads" in active_rs_tags:
-            route_rules.append({"rule_set": ["geosite-ads"], "outbound": "block"})
+        bypass_list = list(set(ANTI_LOOP_PROCESSES + list(self.settings.get("bypass_apps", []))))
+        rules.append({"process_name": bypass_list, "outbound": "direct"})
 
-        if custom_block_domains:
-            route_rules.append({"domain_suffix": custom_block_domains, "outbound": "block"})
+        rule_sets = []
+        ads_srs = self.rules_dir / "geosite-ads.srs"
+        geoip_ir_srs = self.rules_dir / "geoip-ir.srs"
+        geosite_ir_srs = self.rules_dir / "geosite-ir.srs"
 
-        if direct_iran and "geosite-ir" in active_rs_tags and "geoip-ir" in active_rs_tags:
-            route_rules.append({"rule_set": ["geosite-ir", "geoip-ir"], "outbound": "direct"})
+        if use_rule_sets and self.settings.get("ad_block", True) and ads_srs.exists():
+            rule_sets.append({"tag": "geosite-ads", "type": "local", "format": "binary", "path": str(ads_srs)})
+            rules.append({"rule_set": "geosite-ads", "outbound": "block"})
 
-        if custom_direct_domains:
-            route_rules.append({"domain_suffix": custom_direct_domains, "outbound": "direct"})
+        if self.settings.get("bypass_iran", True):
+            rules.append({"domain_suffix": [".ir"], "outbound": "direct"})
+            if use_rule_sets and geosite_ir_srs.exists():
+                rule_sets.append({"tag": "geosite-ir", "type": "local", "format": "binary", "path": str(geosite_ir_srs)})
+                rules.append({"rule_set": "geosite-ir", "outbound": "direct"})
+            if use_rule_sets and geoip_ir_srs.exists():
+                rule_sets.append({"tag": "geoip-ir", "type": "local", "format": "binary", "path": str(geoip_ir_srs)})
+                rules.append({"rule_set": "geoip-ir", "outbound": "direct"})
 
-        if proto == "http" and block_quic_on_http and not killswitch_lockdown:
-            route_rules.append({"network": "udp", "port": 443, "outbound": "block"})
+        route_cfg = {
+            "auto_detect_interface": True,
+            "final": "proxy",
+            "rules": rules
+        }
+        if rule_sets:
+            route_cfg["rule_set"] = rule_sets
 
-        final_outbound = "block" if killswitch_lockdown else "proxy"
-
-        config: Dict[str, Any] = {
-            "log": {
-                "level": "info",
-                "output": str(self.log_path),
-                "timestamp": True,
-            },
-            "dns": dns_block,
-            "inbounds": [
-                {
-                    "type": "tun",
-                    "tag": "tun-in",
-                    "interface_name": "ProxyBridgeTUN",
-                    "inet4_address": "172.19.0.1/30",
-                    "mtu": 9000,
-                    "auto_route": True,
-                    "strict_route": True if kill_switch else False,
-                    "stack": "system",
-                    "sniff": True,
-                    "sniff_override_destination": False,
-                }
+        dns_cfg = {
+            "servers": [
+                {"tag": "proxy-dns", "address": "https://1.1.1.1/dns-query", "detour": "proxy"},
+                {"tag": "local-dns", "address": "223.5.5.5", "detour": "direct"}
             ],
+            "rules": [
+                {"outbound": "any", "server": "local-dns"},
+                {"domain_suffix": [".ir"], "server": "local-dns"}
+            ],
+            "final": "proxy-dns",
+            "strategy": "ipv4_only"
+        }
+
+        return {
+            "log": {"level": "warn", "timestamp": True},
+            "dns": dns_cfg,
+            "inbounds": inbounds,
             "outbounds": [
-                proxy_outbound,
+                outbound_proxy,
                 {"type": "direct", "tag": "direct"},
                 {"type": "block", "tag": "block"},
-                {"type": "dns", "tag": "dns-out"},
+                {"type": "dns", "tag": "dns-out"}
             ],
-            "route": {
-                "rules": route_rules,
-                "rule_set": rule_sets,
-                "final": final_outbound,
-                "auto_detect_interface": True,
-            },
-            "experimental": {
-                "cache_file": {
-                    "enabled": True,
-                    "path": str(self.cache_db_path),
-                },
-                "clash_api": {
-                    "external_controller": f"127.0.0.1:{clash_port}",
-                },
-            },
+            "route": route_cfg
         }
-        return config
 
-    def _emit_status(self) -> None:
-        if self._on_status_change:
-            try:
-                self._on_status_change(self.get_status())
-            except Exception:
-                pass
-
-    def _spawn_singbox(self, config: Dict[str, Any]) -> None:
-        binary = self._get_singbox_binary()
-        if not binary.exists():
-            raise FileNotFoundError(
-                f"sing-box.exe not found at {binary}. Please build via GitHub Actions or place sing-box.exe in assets/core/."
+    def _validate_config_with_core(self, cfg_path: Path):
+        creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        try:
+            res = subprocess.run(
+                [str(self.singbox_bin), "check", "-c", str(cfg_path)],
+                cwd=str(self.singbox_bin.parent),
+                capture_output=True, text=True, timeout=6,
+                creationflags=creationflags
             )
+            return (res.returncode == 0), (res.stderr or res.stdout or "").strip()
+        except Exception as e:
+            return False, str(e)
 
-        self.config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+    # ---------------- تشخیص سریع کشور، پرچم و IP ----------------
+    def check_upstream_reachable(self, timeout=3.0):
+        host = self.settings.get("proxy_host", "192.168.1.102").strip()
+        port = int(self.settings.get("proxy_port", 8080))
+        t0 = time.perf_counter()
+        try:
+            with socket.create_connection((host, port), timeout=timeout):
+                ms = max(1, int((time.perf_counter() - t0) * 1000))
+                return True, ms
+        except Exception:
+            return False, 0
 
-        creation_flags = 0
-        if os.name == "nt":
-            creation_flags = subprocess.CREATE_NO_WINDOW
+    def detect_exit_geoip(self) -> dict:
+        with self._lock:
+            self.geo_info["detecting"] = True
+            port = self._active_mixed_port
+        self._notify()
 
-        self.process = subprocess.Popen(
-            [str(binary), "run", "-c", str(self.config_path)],
-            cwd=str(binary.parent),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            creationflags=creation_flags,
-        )
-        time.sleep(0.9)
-        if self.process.poll() is not None:
-            err = ""
+        proxies = {
+            "http": f"socks5h://127.0.0.1:{port}",
+            "https": f"socks5h://127.0.0.1:{port}"
+        }
+        endpoints = [
+            ("http://ip-api.com/json/?fields=status,country,countryCode,city,query", "ip-api"),
+            ("https://ipwho.is/", "ipwho"),
+            ("https://ipapi.co/json/", "ipapi")
+        ]
+
+        detected = None
+        for url, kind in endpoints:
             try:
-                err = self.process.stderr.read().decode("utf-8", errors="ignore")
+                t0 = time.perf_counter()
+                r = requests.get(url, proxies=proxies, timeout=5.5)
+                ms = max(1, int((time.perf_counter() - t0) * 1000))
+                if r.status_code == 200:
+                    data = r.json()
+                    if kind == "ip-api" and data.get("status") == "success":
+                        cc = str(data.get("countryCode", "")).upper()
+                        detected = {
+                            "ip": data.get("query", "---"),
+                            "country_code": cc,
+                            "country_name_fa": PERSIAN_COUNTRIES.get(cc, data.get("country", "نامشخص")),
+                            "country_name_en": data.get("country", ""),
+                            "city": data.get("city", ""),
+                            "ping_ms": ms,
+                            "detecting": False
+                        }
+                        break
+                    elif kind == "ipwho" and data.get("success"):
+                        cc = str(data.get("country_code", "")).upper()
+                        detected = {
+                            "ip": data.get("ip", "---"),
+                            "country_code": cc,
+                            "country_name_fa": PERSIAN_COUNTRIES.get(cc, data.get("country", "نامشخص")),
+                            "country_name_en": data.get("country", ""),
+                            "city": data.get("city", ""),
+                            "ping_ms": ms,
+                            "detecting": False
+                        }
+                        break
+                    elif kind == "ipapi" and data.get("ip"):
+                        cc = str(data.get("country_code", "")).upper()
+                        detected = {
+                            "ip": data.get("ip", "---"),
+                            "country_code": cc,
+                            "country_name_fa": PERSIAN_COUNTRIES.get(cc, data.get("country_name", "نامشخص")),
+                            "country_name_en": data.get("country_name", ""),
+                            "city": data.get("city", ""),
+                            "ping_ms": ms,
+                            "detecting": False
+                        }
+                        break
             except Exception:
-                pass
-            raise RuntimeError(err.strip() or "sing-box exited unexpectedly. Ensure app is running as Administrator.")
+                continue
 
-    def _kill_process(self) -> None:
-        if self.process is not None:
+        with self._lock:
+            if detected:
+                self.geo_info = detected
+            else:
+                self.geo_info["detecting"] = False
+        self._notify()
+        return dict(self.geo_info)
+
+    # ---------------- اجرای هسته با خودترمیمی و Fallback ----------------
+    def _terminate_core_process(self):
+        if self._process is not None:
             try:
-                self.process.terminate()
-                self.process.wait(timeout=3)
+                self._process.terminate()
+                self._process.wait(timeout=3)
             except Exception:
                 try:
-                    self.process.kill()
+                    self._process.kill()
                 except Exception:
                     pass
-            self.process = None
+            self._process = None
+        if self._log_file_handle is not None:
+            try:
+                self._log_file_handle.close()
+            except Exception:
+                pass
+            self._log_file_handle = None
 
-    def _watchdog_loop(self) -> None:
-        failures = 0
-        while not self._stop_watchdog.is_set():
-            time.sleep(3.0)
-            if self._stop_watchdog.is_set():
-                break
+    def _spawn_singbox(self, cfg: dict):
+        self.runtime_cfg_path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+        ok_cfg, cfg_err = self._validate_config_with_core(self.runtime_cfg_path)
+        if not ok_cfg:
+            self._append_log(f"Config check failed: {cfg_err}")
+            return False, cfg_err
+
+        self._terminate_core_process()
+        try:
+            self._log_file_handle = open(self.core_log_path, "w", encoding="utf-8", errors="ignore")
+        except Exception:
+            self._log_file_handle = subprocess.DEVNULL
+
+        creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        self._process = subprocess.Popen(
+            [str(self.singbox_bin), "run", "-c", str(self.runtime_cfg_path)],
+            cwd=str(self.singbox_bin.parent),
+            stdout=self._log_file_handle,
+            stderr=subprocess.STDOUT,
+            creationflags=creationflags
+        )
+        for _ in range(12):
+            time.sleep(0.15)
+            if self._process.poll() is not None:
+                self._terminate_core_process()
+                err = self._read_recent_core_error()
+                self._append_log(f"sing-box exited early: {err}")
+                return False, err
+        return True, ""
+
+    def _start_core_once(self):
+        reachable, ping_ms = self.check_upstream_reachable(timeout=3.5)
+        if not reachable:
+            host = self.settings.get("proxy_host", "192.168.1.102")
+            port = self.settings.get("proxy_port", 8080)
+            msg = f"سرور پروکسی ({host}:{port}) در دسترس نیست"
+            self._append_log(msg)
+            return False, msg, self._diagnose_error_fa("refused")
+
+        if not self.singbox_bin.exists():
+            diag = self._diagnose_error_fa("")
+            self._append_log(diag)
+            return False, "فایل هسته sing-box.exe یافت نشد", diag
+
+        self._cleanup_orphan_singbox()
+        mixed_port = find_free_local_port(10808)
+        self._active_mixed_port = mixed_port
+
+        want_tun = bool(self.settings.get("tun_mode", True)) and is_admin() and self.wintun_dll.exists()
+
+        strategies = []
+        if want_tun:
+            strategies.append(("TUN (gvisor)", True, "gvisor", True, "ProxyNetTUN"))
+            strategies.append(("TUN (mixed)", True, "mixed", True, "ProxyNetTUN2"))
+            strategies.append(("TUN (حالت ایمن)", True, "gvisor", False, "ProxyNetTUN3"))
+        strategies.append(("System Proxy (جایگزین خودکار)", False, "gvisor", True, "ProxyNetTUN"))
+        strategies.append(("System Proxy (حالت ایمن)", False, "gvisor", False, "ProxyNetTUN"))
+
+        last_raw_err = ""
+        for label, use_tun, stack, use_rs, tun_name in strategies:
+            if self._manual_disconnect or self._cancel_reconnect.is_set():
+                return False, "لغو شد", ""
+            self._append_log(f"تلاش راه‌اندازی هسته با حالت: {label} (پورت {mixed_port})")
+            cfg = self.build_singbox_config(
+                use_tun=use_tun,
+                tun_stack=stack,
+                mixed_port=mixed_port,
+                use_rule_sets=use_rs,
+                tun_name=tun_name
+            )
+            ok, raw_err = self._spawn_singbox(cfg)
+            if ok:
+                with self._lock:
+                    self._active_mode = label
+                    self.geo_info["ping_ms"] = ping_ms
+                    self._last_diagnosis = ""
+                if not use_tun:
+                    self._set_windows_system_proxy(True, port=mixed_port)
+                else:
+                    self._set_windows_system_proxy(False)
+                self._append_log(f"هسته با موفقیت در حالت {label} پایدار شد.")
+                return True, f"متصل ({label})", ""
+            last_raw_err = raw_err
+            time.sleep(0.4)
+
+        diag = self._diagnose_error_fa(last_raw_err)
+        return False, "خطا در اجرای هسته sing-box", diag
+
+    def connect(self) -> dict:
+        with self._lock:
+            self._manual_disconnect = False
+            self._cancel_reconnect.clear()
+            self._reconnect_attempt = 0
+            self._status = "connecting"
+            self._status_message = "در حال عیب‌یابی اولیه و برقراری اتصال..."
+            self._last_diagnosis = ""
+            if self.settings.get("kill_switch", False):
+                self._apply_kill_switch(True)
+        self._notify()
+
+        ok, msg, diag = self._start_core_once()
+        if ok:
+            with self._lock:
+                self._status = "connected"
+                self._status_message = msg
+                self._reconnect_attempt = 0
+            self._notify()
+            threading.Thread(target=self.detect_exit_geoip, daemon=True).start()
+        else:
+            if self.settings.get("auto_reconnect", True) and not self._manual_disconnect:
+                with self._lock:
+                    self._status = "reconnecting"
+                    self._reconnect_attempt = 1
+                    self._last_diagnosis = diag
+                    self._status_message = f"{msg} — تلاش مجدد خودکار (تلاش ۱)..."
+                self._notify()
+            else:
+                with self._lock:
+                    self._status = "error"
+                    self._last_diagnosis = diag
+                    self._status_message = msg
+                    if not self.settings.get("kill_switch", False):
+                        self._apply_kill_switch(False)
+                self._notify()
+
+        return self.get_full_state()
+
+    def disconnect(self) -> dict:
+        with self._lock:
+            self._manual_disconnect = True
+            self._cancel_reconnect.set()
+            self._reconnect_attempt = 0
+            self._terminate_core_process()
+            self._set_windows_system_proxy(False)
+            self._apply_kill_switch(False)
+            self._status = "disconnected"
+            self._status_message = "اتصال قطع شد"
+            self._last_diagnosis = ""
+            self.speed_info = {"down_bps": 0, "up_bps": 0, "down_text": "0 B/s", "up_text": "0 B/s"}
+            self._last_net_sample = None
+            self.geo_info = {
+                "ip": "---", "country_code": "", "country_name_fa": "نامشخص",
+                "country_name_en": "", "city": "", "ping_ms": 0, "detecting": False
+            }
+        self._notify()
+        return self.get_full_state()
+
+    def _sample_speed(self):
+        if not HAS_PSUTIL:
+            return
+        try:
+            counters = psutil.net_io_counters(pernic=True)
+            chosen = None
+            for k, v in counters.items():
+                if "proxynet" in k.lower():
+                    chosen = v
+                    break
+            if chosen is None:
+                chosen = psutil.net_io_counters()
+            now = time.monotonic()
+            if self._last_net_sample is not None:
+                prev_t, prev_recv, prev_sent = self._last_net_sample
+                dt = max(0.5, now - prev_t)
+                down = max(0.0, (chosen.bytes_recv - prev_recv) / dt)
+                up = max(0.0, (chosen.bytes_sent - prev_sent) / dt)
+                with self._lock:
+                    self.speed_info = {
+                        "down_bps": int(down),
+                        "up_bps": int(up),
+                        "down_text": format_speed(down),
+                        "up_text": format_speed(up)
+                    }
+            self._last_net_sample = (now, chosen.bytes_recv, chosen.bytes_sent)
+        except Exception:
+            pass
+
+    def _connection_watchdog_loop(self):
+        backoff_steps = [2, 3, 5, 8, 10, 12, 15]
+        tick = 0
+        while not self._stop_threads.is_set():
+            time.sleep(2.0)
+            tick += 1
+            if self._manual_disconnect:
+                continue
 
             with self._lock:
-                if self.status not in ("connected", "killswitch_triggered"):
-                    break
-                if self.process is None or self.process.poll() is not None:
-                    self.status = "error"
-                    self.last_error = "sing-box core stopped unexpectedly."
-                    self._emit_status()
-                    break
+                cur_status = self._status
+                auto_rec = bool(self.settings.get("auto_reconnect", True))
 
-                preset = self.active_preset
-                settings = self.active_settings
-                if not preset or not settings:
+            if cur_status == "connected":
+                self._sample_speed()
+                core_alive = (self._process is not None and self._process.poll() is None)
+                upstream_ok = True
+                ping_ms = self.geo_info.get("ping_ms", 0)
+                if tick % 2 == 0:
+                    upstream_ok, ping_ms = self.check_upstream_reachable(timeout=3.0)
+
+                if core_alive and upstream_ok:
+                    with self._lock:
+                        if ping_ms:
+                            self.geo_info["ping_ms"] = ping_ms
+                    self._notify()
                     continue
 
-                kill_switch = bool(settings.get("features", {}).get("kill_switch", True))
-                if not kill_switch:
+                raw_err = self._read_recent_core_error() if not core_alive else "upstream_unreachable"
+                diag = self._diagnose_error_fa(raw_err)
+                self._append_log(f"Watchdog detected drop: core_alive={core_alive}, upstream_ok={upstream_ok}, err={raw_err}")
+                self._terminate_core_process()
+                self._set_windows_system_proxy(False)
+
+                if not auto_rec:
+                    with self._lock:
+                        self._status = "error"
+                        self._last_diagnosis = diag
+                        self._status_message = "اتصال پروکسی قطع شد"
+                    self._notify()
                     continue
 
-                reachable = check_tcp_reachable(preset["host"], int(preset["port"]), timeout=2.5)
-                if not reachable:
-                    failures += 1
-                    if failures >= 2 and self.status != "killswitch_triggered":
-                        self._kill_process()
-                        lockdown_cfg = self.build_config(settings, preset, killswitch_lockdown=True)
-                        try:
-                            self._spawn_singbox(lockdown_cfg)
-                            self.status = "killswitch_triggered"
-                            self.last_error = f"Proxy {preset['host']}:{preset['port']} unreachable — Kill Switch active!"
-                        except Exception as exc:
-                            self.status = "error"
-                            self.last_error = str(exc)
-                        self._emit_status()
+                with self._lock:
+                    self._status = "reconnecting"
+                    self._reconnect_attempt = 1
+                    self._last_diagnosis = diag
+                    self._status_message = "اتصال قطع شد! تلاش مجدد خودکار (تلاش ۱)..."
+                self._notify()
+
+            elif cur_status == "reconnecting":
+                if self._manual_disconnect or self._cancel_reconnect.is_set():
+                    continue
+                with self._lock:
+                    attempt = max(1, self._reconnect_attempt)
+                    self._status_message = f"در حال خودترمیمی و تلاش مجدد (تلاش {attempt})..."
+                self._notify()
+
+                ok, msg, diag = self._start_core_once()
+                if self._manual_disconnect or self._cancel_reconnect.is_set():
+                    self._terminate_core_process()
+                    continue
+
+                if ok:
+                    with self._lock:
+                        self._status = "connected"
+                        self._last_diagnosis = ""
+                        self._status_message = f"اتصال مجدد برقرار شد (تلاش {attempt})"
+                        self._reconnect_attempt = 0
+                    self._notify()
+                    threading.Thread(target=self.detect_exit_geoip, daemon=True).start()
                 else:
-                    failures = 0
-                    if self.status == "killswitch_triggered":
-                        self._kill_process()
-                        normal_cfg = self.build_config(settings, preset, killswitch_lockdown=False)
-                        try:
-                            self._spawn_singbox(normal_cfg)
-                            self.status = "connected"
-                            self.last_error = ""
-                        except Exception as exc:
-                            self.status = "error"
-                            self.last_error = str(exc)
-                        self._emit_status()
+                    delay = backoff_steps[min(attempt - 1, len(backoff_steps) - 1)]
+                    with self._lock:
+                        self._reconnect_attempt = attempt + 1
+                        self._last_diagnosis = diag
+                        self._status_message = f"ناموفق — تلاش {attempt + 1} تا {delay} ثانیه دیگر..."
+                    self._notify()
+                    self._cancel_reconnect.wait(timeout=delay)
 
-    def connect(self, settings: Dict[str, Any], preset: Dict[str, Any]) -> Dict[str, Any]:
-        with self._lock:
-            self._stop_watchdog.set()
-            self._kill_process()
-            self.status = "connecting"
-            self.last_error = ""
-            self.active_settings = settings
-            self.active_preset = preset
-            self._emit_status()
-
-            try:
-                cfg = self.build_config(settings, preset, killswitch_lockdown=False)
-                self._spawn_singbox(cfg)
-                self.status = "connected"
-                self.connected_since = time.time()
-                self._stop_watchdog.clear()
-                self._watchdog_thread = threading.Thread(target=self._watchdog_loop, daemon=True)
-                self._watchdog_thread.start()
-            except Exception as exc:
-                self._kill_process()
-                self.status = "error"
-                self.last_error = str(exc)
-                self.connected_since = None
-
-            self._emit_status()
-            return self.get_status()
-
-    def disconnect(self) -> Dict[str, Any]:
-        with self._lock:
-            self._stop_watchdog.set()
-            self._kill_process()
-            self.status = "disconnected"
-            self.last_error = ""
-            self.connected_since = None
-            self._emit_status()
-            return self.get_status()
-
-    def get_status(self) -> Dict[str, Any]:
-        uptime = int(time.time() - self.connected_since) if self.connected_since else 0
-        return {
-            "status": self.status,
-            "error": self.last_error,
-            "uptime_sec": uptime,
-            "active_preset": self.active_preset,
-        }
-
-    def get_recent_logs(self, lines: int = 80) -> List[str]:
-        if not self.log_path.exists():
-            return []
-        try:
-            content = self.log_path.read_text(encoding="utf-8", errors="ignore").splitlines()
-            return content[-lines:]
-        except Exception:
-            return []
+    def shutdown(self):
+        self._stop_threads.set()
+        self.disconnect()
