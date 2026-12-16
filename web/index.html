@@ -1,267 +1,462 @@
 <!DOCTYPE html>
-<html lang="fa" dir="rtl" data-theme="dark">
+<html lang="fa" dir="rtl">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ProxyBridge Pro</title>
-  <link rel="stylesheet" href="styles.css" />
+  <title>ProxyNet v1.2.1</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #111827;
+      --card-2: #1e293b;
+      --border: #263244;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #0ea5e9;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: "Segoe UI", Tahoma, sans-serif; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      display: flex; height: 100vh; overflow: hidden; user-select: none;
+    }
+    .sidebar {
+      width: 230px; background: var(--card); border-left: 1px solid var(--border);
+      padding: 20px 14px; display: flex; flex-direction: column; justify-content: space-between;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; padding: 6px 10px 18px; border-bottom: 1px solid var(--border); }
+    .brand-badge {
+      width: 38px; height: 38px; border-radius: 10px;
+      background: linear-gradient(135deg, #0ea5e9, #2563eb);
+      display: flex; align-items: center; justify-content: center; font-weight: 800; color: #fff;
+    }
+    .nav { margin-top: 16px; display: flex; flex-direction: column; gap: 6px; }
+    .nav button {
+      background: transparent; border: 1px solid transparent; color: var(--muted);
+      padding: 11px 12px; border-radius: 10px; text-align: right; cursor: pointer; font-size: 14px; font-weight: 600;
+    }
+    .nav button:hover { background: var(--card-2); color: var(--text); }
+    .nav button.active { background: rgba(14,165,233,0.14); border-color: rgba(14,165,233,0.35); color: #38bdf8; }
+    .tray-hint-btn {
+      background: var(--card-2); border: 1px solid var(--border); color: var(--muted);
+      padding: 10px; border-radius: 10px; font-size: 12px; cursor: pointer; text-align: center;
+    }
+    .tray-hint-btn:hover { color: var(--text); border-color: var(--accent); }
+    .main { flex: 1; padding: 20px 24px; overflow-y: auto; }
+    .section { display: none; }
+    .section.active { display: block; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px; margin-bottom: 14px; }
+    .hero { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px;
+      border-radius: 999px; font-size: 13px; font-weight: 700; background: rgba(148,163,184,0.12); color: var(--muted);
+    }
+    .status-pill.connected { background: rgba(16,185,129,0.16); color: #34d399; }
+    .status-pill.reconnecting { background: rgba(245,158,11,0.16); color: #fbbf24; }
+    .status-pill.error { background: rgba(239,68,68,0.16); color: #f87171; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+    .connect-btn {
+      min-width: 175px; padding: 14px 22px; border-radius: 12px; border: none;
+      font-size: 15px; font-weight: 700; cursor: pointer; color: #fff;
+      background: linear-gradient(135deg, #0ea5e9, #2563eb);
+    }
+    .connect-btn.connected { background: linear-gradient(135deg, #ef4444, #dc2626); }
+    .connect-btn.reconnecting { background: linear-gradient(135deg, #d97706, #b45309); }
+    .diag-alert {
+      display: none; margin-top: 12px; padding: 12px 14px; border-radius: 10px;
+      background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.35);
+      color: #fca5a5; font-size: 13px; line-height: 1.6;
+    }
+    .geo-banner {
+      display: flex; align-items: center; justify-content: space-between;
+      background: linear-gradient(135deg, rgba(14,165,233,0.12), rgba(16,185,129,0.08));
+      border: 1px solid rgba(56,189,248,0.3); border-radius: 12px; padding: 14px 18px; margin-top: 14px;
+    }
+    .geo-left { display: flex; align-items: center; gap: 14px; }
+    .flag-box {
+      width: 48px; height: 34px; border-radius: 6px; overflow: hidden;
+      border: 1px solid rgba(255,255,255,0.2); display: flex; align-items: center; justify-content: center; background: #1e293b;
+    }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 12px; }
+    .stat { background: var(--card-2); border: 1px solid var(--border); border-radius: 10px; padding: 11px 13px; }
+    .stat small { color: var(--muted); display: block; margin-bottom: 4px; font-size: 11px; }
+    .stat strong { font-size: 14px; direction: ltr; display: inline-block; }
+    .form-grid { display: grid; grid-template-columns: 140px 1fr 120px; gap: 12px; align-items: end; }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    input, select, textarea {
+      width: 100%; background: var(--card-2); border: 1px solid var(--border);
+      color: var(--text); padding: 10px 12px; border-radius: 9px; font-size: 14px; outline: none;
+    }
+    .toggle-row { display: flex; align-items: center; justify-content: space-between; padding: 11px 0; border-bottom: 1px solid var(--border); }
+    .toggle-row:last-child { border-bottom: none; }
+    .toggle-title { font-weight: 600; font-size: 14px; }
+    .toggle-desc { font-size: 12px; color: var(--muted); margin-top: 3px; }
+    input[type="checkbox"].sw {
+      width: 44px; height: 24px; appearance: none; background: #334155;
+      border-radius: 999px; position: relative; cursor: pointer; flex-shrink: 0;
+    }
+    input[type="checkbox"].sw::after {
+      content: ""; width: 18px; height: 18px; border-radius: 50%; background: #fff;
+      position: absolute; top: 2px; left: 3px; transition: 0.2s;
+    }
+    input[type="checkbox"].sw:checked { background: var(--green); }
+    input[type="checkbox"].sw:checked::after { left: 22px; }
+    .btn-secondary {
+      background: var(--card-2); border: 1px solid var(--border); color: var(--text);
+      padding: 9px 14px; border-radius: 9px; cursor: pointer; font-size: 13px; font-weight: 600;
+    }
+    .btn-secondary:hover { border-color: var(--accent); }
+    pre.logbox {
+      background: #060a14; border: 1px solid var(--border); border-radius: 10px;
+      padding: 12px; font-size: 12px; color: #cbd5e1; max-height: 280px;
+      overflow: auto; direction: ltr; text-align: left; white-space: pre-wrap; user-select: text;
+    }
+  </style>
 </head>
-<body class="simple-mode">
-  <div class="layout">
-    <!-- Sidebar -->
-    <aside class="sidebar">
+<body>
+  <aside class="sidebar">
+    <div>
       <div class="brand">
-        <div class="brand-icon">PB</div>
+        <div class="brand-badge">PN</div>
         <div>
-          <div class="brand-title">ProxyBridge Pro</div>
-          <div class="brand-sub" data-i18n="app_subtitle">مدیریت هوشمند پروکسی ویندوز</div>
+          <div style="font-weight:800;font-size:16px;">ProxyNet</div>
+          <div style="font-size:11px;color:var(--muted);">نسخه ۱.۲.۱ خودترمیم</div>
         </div>
       </div>
-
       <nav class="nav">
-        <button class="nav-btn active" data-page="dashboard">⚡ <span data-i18n="nav_dashboard">داشبورد</span></button>
-        <button class="nav-btn" data-page="presets">🌐 <span data-i18n="nav_presets">پروکسی‌ها</span></button>
-        <button class="nav-btn" data-page="bypass">🧩 <span data-i18n="nav_bypass">بایپس برنامه‌ها</span></button>
-        <button class="nav-btn advanced-only" data-page="rules">🛡️ <span data-i18n="nav_rules">امنیت و قوانین</span></button>
-        <button class="nav-btn advanced-only" data-page="monitor">📊 <span data-i18n="nav_monitor">مانیتورینگ زنده</span></button>
-        <button class="nav-btn" data-page="backup">🔐 <span data-i18n="nav_backup">بکاپ امن</span></button>
-        <button class="nav-btn" data-page="guide">📘 <span data-i18n="nav_guide">راهنمای کاربر</span></button>
+        <button class="active" onclick="switchTab('dash', this)">داشبورد و اتصال</button>
+        <button onclick="switchTab('bypass', this)">بایپس برنامه‌ها</button>
+        <button onclick="switchTab('settings', this)">تنظیمات و خودکارسازی</button>
+        <button onclick="switchTab('diag', this); refreshDiagnostics();">عیب‌یابی خودکار و گزارش</button>
       </nav>
+    </div>
+    <button class="tray-hint-btn" onclick="minimizeToTray()">کوچک کردن در نوار کنار ساعت (Tray)</button>
+  </aside>
 
-      <div class="sidebar-footer">
-        <button id="btnUiMode" class="btn btn-sm" style="width:100%"></button>
-        <div class="footer-row">
-          <select id="langSelect">
-            <option value="fa">فارسی</option>
-            <option value="en">English</option>
-            <option value="ar">العربية</option>
-            <option value="tr">Türkçe</option>
-          </select>
-          <button id="btnTheme" class="btn btn-sm" title="Theme">🌓</button>
+  <main class="main">
+    <section id="tab-dash" class="section active">
+      <div class="card">
+        <div class="hero">
+          <div>
+            <div id="statusPill" class="status-pill"><span class="dot"></span><span id="statusText">آماده اتصال</span></div>
+            <h2 style="margin:10px 0 4px;font-size:18px;" id="headlineText">پروکسی غیرفعال است</h2>
+            <div style="font-size:13px;color:var(--muted);" id="subStatusText">برای هدایت ترافیک ویندوز روی دکمه اتصال کلیک کنید.</div>
+          </div>
+          <button id="mainConnectBtn" class="connect-btn" onclick="toggleConnect()">اتصال به پروکسی</button>
+        </div>
+
+        <div id="diagAlert" class="diag-alert"></div>
+
+        <div class="geo-banner">
+          <div class="geo-left">
+            <div class="flag-box" id="flagBox"></div>
+            <div>
+              <div style="font-size:12px;color:var(--muted);">موقعیت و کشور IP متصل‌شده</div>
+              <div style="font-size:16px;font-weight:800;margin-top:2px;" id="countryDisplay">در انتظار اتصال...</div>
+            </div>
+          </div>
+          <button class="btn-secondary" onclick="refreshGeoNow()">بررسی مجدد IP و پرچم</button>
+        </div>
+
+        <div class="grid-4">
+          <div class="stat"><small>آی‌پی عمومی (Public IP)</small><strong id="ipDisplay">---</strong></div>
+          <div class="stat"><small>تأخیر (Ping)</small><strong id="pingDisplay">---</strong></div>
+          <div class="stat"><small>سرعت دانلود</small><strong id="downSpeed">0 B/s</strong></div>
+          <div class="stat"><small>سرعت آپلود</small><strong id="upSpeed">0 B/s</strong></div>
         </div>
       </div>
-    </aside>
 
-    <!-- Main Content -->
-    <main class="main">
-      <!-- DASHBOARD -->
-      <section id="page-dashboard" class="page active">
-        <div class="card hero">
+      <div class="card">
+        <h3 style="margin:0 0 12px;font-size:15px;">تنظیمات سریع سرور پروکسی</h3>
+        <div class="form-grid">
           <div>
-            <div id="statusPill" class="status-pill">
-              <span class="dot"></span>
-              <span id="statusText">متصل نیست</span>
-            </div>
-            <div id="errorBanner" class="hidden" style="color:var(--danger);font-size:12.5px;margin-bottom:10px;"></div>
-
-            <div style="margin-bottom:10px;">
-              <label style="font-size:12px;color:var(--text-muted);display:block;margin-bottom:5px;" data-i18n="quick_select">انتخاب سریع پروکسی</label>
-              <div style="display:flex;gap:8px;align-items:center;">
-                <select id="quickPresetSelect"></select>
-                <button id="btnQuickTest" class="btn" style="white-space:nowrap;" data-i18n="btn_test_proxy">تست سرعت و IP</button>
-              </div>
-            </div>
-
-            <div id="quickTestResult" class="test-result hidden"></div>
+            <label>نوع پروتکل</label>
+            <select id="proxyType"><option value="http">HTTP / HTTPS</option><option value="socks">SOCKS5</option></select>
           </div>
-
-          <button id="btnPower" class="power-btn">
-            <span class="power-icon">⏻</span>
-            <span id="powerLabel" data-i18n="btn_connect">اتصال به پروکسی</span>
-          </button>
-        </div>
-
-        <!-- Live Speed Stats -->
-        <div class="grid-4">
-          <div class="stat-box">
-            <div class="stat-label" data-i18n="download_speed">سرعت دانلود</div>
-            <div class="stat-val" id="statDownSpeed">0 KB/s</div>
+          <div>
+            <label>آدرس سرور (IP یا دامنه)</label>
+            <input id="proxyHost" type="text" dir="ltr" value="192.168.1.102" />
           </div>
-          <div class="stat-box">
-            <div class="stat-label" data-i18n="upload_speed">سرعت آپلود</div>
-            <div class="stat-val" id="statUpSpeed">0 KB/s</div>
-          </div>
-          <div class="stat-box">
-            <div class="stat-label" data-i18n="total_download">حجم دانلود</div>
-            <div class="stat-val" id="statTotalDown">0 MB</div>
-          </div>
-          <div class="stat-box">
-            <div class="stat-label" data-i18n="uptime">مدت اتصال</div>
-            <div class="stat-val" id="statUptime">00:00:00</div>
+          <div>
+            <label>پورت (Port)</label>
+            <input id="proxyPort" type="number" dir="ltr" value="8080" />
           </div>
         </div>
-
-        <div class="card">
-          <canvas id="speedChart"></canvas>
+        <div style="margin-top:12px;display:flex;justify-content:flex-end;">
+          <button class="btn-secondary" onclick="saveQuickProxy()">ذخیره تنظیمات پروکسی</button>
         </div>
+      </div>
+    </section>
 
-        <div class="card">
-          <div class="card-title" data-i18n="quick_toggles">تنظیمات سریع امنیتی</div>
-          <div class="grid-2" id="quickTogglesGrid"></div>
+    <section id="tab-bypass" class="section">
+      <div class="card">
+        <h3 style="margin:0 0 6px;font-size:16px;">برنامه‌های مستثنی از پروکسی (Bypass Apps)</h3>
+        <p style="margin:0 0 12px;font-size:13px;color:var(--muted);">نام فایل اجرایی برنامه‌هایی که باید مستقیم به اینترنت وصل شوند را در هر خط بنویسید:</p>
+        <textarea id="bypassAppsInput" rows="7" dir="ltr"></textarea>
+        <div style="margin-top:12px;display:flex;justify-content:space-between;">
+          <button class="btn-secondary" onclick="loadRunningProcesses()">افزودن از برنامه‌های در حال اجرا</button>
+          <button class="connect-btn" style="min-width:130px;padding:10px 16px;font-size:14px;" onclick="saveBypassApps()">ذخیره لیست</button>
         </div>
-      </section>
+        <div id="procChips" style="margin-top:12px;display:flex;flex-wrap:wrap;gap:6px;"></div>
+      </div>
+    </section>
 
-      <!-- PRESETS -->
-      <section id="page-presets" class="page">
-        <div class="card">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-            <div>
-              <div class="card-title" data-i18n="presets_title">لیست پروکسی‌ها</div>
-              <div class="card-desc" style="margin-bottom:0;" data-i18n="presets_desc"></div>
-            </div>
-            <button id="btnShowAddPreset" class="btn btn-primary" data-i18n="add_preset">افزودن پروکسی جدید</button>
-          </div>
-
-          <div id="presetFormCard" class="card hidden" style="background:var(--bg);margin-top:12px;">
-            <input type="hidden" id="editPresetId" />
-            <div class="grid-2" style="margin-bottom:10px;">
-              <div>
-                <label style="font-size:12px;color:var(--text-muted);" data-i18n="preset_name"></label>
-                <input type="text" id="presetName" placeholder="My Office Proxy" />
-              </div>
-              <div>
-                <label style="font-size:12px;color:var(--text-muted);" data-i18n="protocol"></label>
-                <select id="presetProtocol">
-                  <option value="http">HTTP</option>
-                  <option value="socks">SOCKS5</option>
-                </select>
-              </div>
-              <div>
-                <label style="font-size:12px;color:var(--text-muted);" data-i18n="host"></label>
-                <input type="text" id="presetHost" placeholder="192.168.1.102" />
-              </div>
-              <div>
-                <label style="font-size:12px;color:var(--text-muted);" data-i18n="port"></label>
-                <input type="number" id="presetPort" value="8080" />
-              </div>
-              <div>
-                <label style="font-size:12px;color:var(--text-muted);" data-i18n="username"></label>
-                <input type="text" id="presetUser" />
-              </div>
-              <div>
-                <label style="font-size:12px;color:var(--text-muted);" data-i18n="password"></label>
-                <input type="password" id="presetPass" />
-              </div>
-            </div>
-            <div style="display:flex;gap:8px;">
-              <button id="btnSavePreset" class="btn btn-primary" data-i18n="btn_save">ذخیره</button>
-              <button id="btnCancelPreset" class="btn" data-i18n="btn_cancel">انصراف</button>
-            </div>
-          </div>
-
-          <div id="presetsList" style="margin-top:14px;"></div>
+    <section id="tab-settings" class="section">
+      <div class="card">
+        <h3 style="margin:0 0 10px;font-size:16px;">خودکارسازی، استارتاپ و حفاظت</h3>
+        <div class="toggle-row">
+          <div><div class="toggle-title">اتصال مجدد خودکار (Auto-Reconnect)</div><div class="toggle-desc">در صورت قطع پروکسی، برنامه بارها خودکار برای اتصال مجدد تلاش می‌کند.</div></div>
+          <input type="checkbox" class="sw" id="swAutoReconnect" onchange="saveToggles()" />
         </div>
-      </section>
+        <div class="toggle-row">
+          <div><div class="toggle-title">اجرا هنگام شروع با ویندوز</div><div class="toggle-desc">با بالا آمدن ویندوز، برنامه در نوار کنار ساعت اجرا می‌شود.</div></div>
+          <input type="checkbox" class="sw" id="swStartup" onchange="saveToggles()" />
+        </div>
+        <div class="toggle-row">
+          <div><div class="toggle-title">اتصال خودکار بلافاصله پس از اجرا</div><div class="toggle-desc">به محض باز شدن برنامه اتصال پروکسی خودکار برقرار شود.</div></div>
+          <input type="checkbox" class="sw" id="swAutoConnectLaunch" onchange="saveToggles()" />
+        </div>
+        <div class="toggle-row">
+          <div><div class="toggle-title">کوچک شدن در نوار کنار ساعت هنگام بستن پنجره</div><div class="toggle-desc">با بستن پنجره، اتصال قطع نمی‌شود و از آیکون پایین سمت راست کنترل می‌شود.</div></div>
+          <input type="checkbox" class="sw" id="swMinimizeTray" onchange="saveToggles()" />
+        </div>
+        <div class="toggle-row">
+          <div><div class="toggle-title">Kill Switch (جلوگیری از نشت IP هنگام قطعی)</div><div class="toggle-desc">اینترنت را هنگام قطع ناگهانی پروکسی قفل نگه می‌دارد.</div></div>
+          <input type="checkbox" class="sw" id="swKillSwitch" onchange="saveToggles()" />
+        </div>
+        <div class="toggle-row">
+          <div><div class="toggle-title">دور زدن سایت‌ها و آی‌پی‌های ایران</div><div class="toggle-desc">سایت‌های داخلی و بانکی مستقیم باز می‌شوند.</div></div>
+          <input type="checkbox" class="sw" id="swBypassIran" onchange="saveToggles()" />
+        </div>
+        <div class="toggle-row">
+          <div><div class="toggle-title">مسدودسازی تبلیغات (AdBlock)</div><div class="toggle-desc">حذف تبلیغات و ردیاب‌ها در سطح شبکه.</div></div>
+          <input type="checkbox" class="sw" id="swAdBlock" onchange="saveToggles()" />
+        </div>
+      </div>
+    </section>
 
-      <!-- APP BYPASS -->
-      <section id="page-bypass" class="page">
-        <div class="card">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-            <div>
-              <div class="card-title" data-i18n="bypass_title">بایپس برنامه‌ها</div>
-              <div class="card-desc" style="margin-bottom:0;" data-i18n="bypass_desc"></div>
-            </div>
-            <button id="btnRescanApps" class="btn" data-i18n="btn_rescan">اسکن مجدد</button>
-          </div>
-
-          <div class="grid-2" style="margin-top:14px;">
-            <input type="text" id="appSearchInput" data-i18n-placeholder="search_apps" />
-            <div style="display:flex;gap:8px;">
-              <input type="text" id="customExeInput" data-i18n-placeholder="add_custom_exe" />
-              <button id="btnAddCustomExe" class="btn btn-primary" data-i18n="btn_add">افزودن</button>
-            </div>
-          </div>
-
-          <div id="appsGrid" class="app-list"></div>
-
-          <div style="margin-top:14px;display:flex;justify-content:flex-end;">
-            <button id="btnSaveBypass" class="btn btn-primary" data-i18n="btn_save">ذخیره</button>
+    <section id="tab-diag" class="section">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+          <h3 style="margin:0;font-size:16px;">عیب‌یابی و تعمیر خودکار هسته sing-box</h3>
+          <div style="display:flex;gap:8px;">
+            <button class="btn-secondary" onclick="refreshDiagnostics()">اجرای عیب‌یابی خودکار</button>
+            <button class="btn-secondary" onclick="copyDiagLogs()">کپی گزارش خطا</button>
           </div>
         </div>
-      </section>
-
-      <!-- RULES & GEOIP -->
-      <section id="page-rules" class="page">
-        <div class="card">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-            <div class="card-title" style="margin:0;" data-i18n="rules_title">قوانین مسیریابی</div>
-            <button id="btnUpdateRules" class="btn btn-primary" data-i18n="btn_update_rules"></button>
-          </div>
-
-          <div class="grid-2" style="margin-bottom:14px;">
-            <div>
-              <label style="font-size:12px;color:var(--text-muted);display:block;margin-bottom:6px;" data-i18n="custom_direct_label"></label>
-              <textarea id="customDirectDomains" rows="5" placeholder="example.ir&#10;bank.ir"></textarea>
-            </div>
-            <div>
-              <label style="font-size:12px;color:var(--text-muted);display:block;margin-bottom:6px;" data-i18n="custom_block_label"></label>
-              <textarea id="customBlockDomains" rows="5" placeholder="ads.example.com"></textarea>
-            </div>
-          </div>
-
-          <button id="btnSaveRules" class="btn btn-primary" data-i18n="btn_save_rules"></button>
+        <div id="diagSummary" style="background:var(--card-2);border:1px solid var(--border);border-radius:10px;padding:12px;font-size:13px;line-height:1.9;white-space:pre-line;margin-bottom:12px;">
+          برای بررسی سلامت فایل‌ها، پورت‌ها و پروکسی روی «اجرای عیب‌یابی خودکار» کلیک کنید.
         </div>
-      </section>
+        <label>جزئیات فنی لاگ هسته:</label>
+        <pre id="diagLogs" class="logbox">در حال بارگذاری...</pre>
+      </div>
+    </section>
+  </main>
 
-      <!-- LIVE MONITOR -->
-      <section id="page-monitor" class="page">
-        <div class="card">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px;">
-            <div class="card-title" style="margin:0;" data-i18n="monitor_title">مانیتورینگ زنده</div>
-            <input type="text" id="connFilter" style="max-width:280px;" data-i18n-placeholder="filter_conns" />
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th data-i18n="col_app">برنامه</th>
-                  <th data-i18n="col_target">مقصد</th>
-                  <th data-i18n="col_net">شبکه</th>
-                  <th data-i18n="col_route">مسیر</th>
-                  <th data-i18n="col_traffic">حجم</th>
-                </tr>
-              </thead>
-              <tbody id="connsTableBody"></tbody>
-            </table>
-          </div>
-        </div>
+  <script>
+    let currentState = null;
 
-        <div class="card">
-          <div class="card-title" data-i18n="logs_title">گزارش رویدادها</div>
-          <div id="logsBox" class="log-box"></div>
-        </div>
-      </section>
+    function switchTab(id, btn) {
+      document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+      document.querySelectorAll('.nav button').forEach(b => b.classList.remove('active'));
+      document.getElementById('tab-' + id).classList.add('active');
+      if (btn) btn.classList.add('active');
+    }
 
-      <!-- ENCRYPTED BACKUP -->
-      <section id="page-backup" class="page">
-        <div class="card">
-          <div class="card-title" data-i18n="backup_title">پشتیبان‌گیری رمزگذاری‌شده</div>
-          <div class="card-desc" data-i18n="backup_desc"></div>
+    function renderFlagSvg(cc) {
+      cc = (cc || '').toUpperCase();
+      const flags = {
+        DE: '<svg viewBox="0 0 3 2" width="48" height="34"><rect width="3" height="2" fill="#FFCE00"/><rect width="3" height="1.33" fill="#DD0000"/><rect width="3" height="0.67" fill="#000"/></svg>',
+        NL: '<svg viewBox="0 0 3 2" width="48" height="34"><rect width="3" height="2" fill="#21468B"/><rect width="3" height="1.33" fill="#FFF"/><rect width="3" height="0.67" fill="#AE1C28"/></svg>',
+        FR: '<svg viewBox="0 0 3 2" width="48" height="34"><rect width="3" height="2" fill="#ED2939"/><rect width="2" height="2" fill="#FFF"/><rect width="1" height="2" fill="#002395"/></svg>',
+        IT: '<svg viewBox="0 0 3 2" width="48" height="34"><rect width="3" height="2" fill="#CE2B37"/><rect width="2" height="2" fill="#FFF"/><rect width="1" height="2" fill="#009246"/></svg>',
+        RU: '<svg viewBox="0 0 3 2" width="48" height="34"><rect width="3" height="2" fill="#D52B1E"/><rect width="3" height="1.33" fill="#0039A6"/><rect width="3" height="0.67" fill="#FFF"/></svg>',
+        AT: '<svg viewBox="0 0 3 2" width="48" height="34"><rect width="3" height="2" fill="#ED2939"/><rect width="3" height="1.33" fill="#FFF"/><rect width="3" height="0.67" fill="#ED2939"/></svg>',
+        PL: '<svg viewBox="0 0 3 2" width="48" height="34"><rect width="3" height="2" fill="#DC143C"/><rect width="3" height="1" fill="#FFF"/></svg>',
+        FI: '<svg viewBox="0 0 18 11" width="48" height="34"><rect width="18" height="11" fill="#FFF"/><rect x="5" width="3" height="11" fill="#003580"/><rect y="4" width="18" height="3" fill="#003580"/></svg>',
+        SE: '<svg viewBox="0 0 16 10" width="48" height="34"><rect width="16" height="10" fill="#006AA7"/><rect x="5" width="2" height="10" fill="#FECC02"/><rect y="4" width="16" height="2" fill="#FECC02"/></svg>',
+        CH: '<svg viewBox="0 0 3 2" width="48" height="34"><rect width="3" height="2" fill="#D52B1E"/><rect x="1.3" y="0.4" width="0.4" height="1.2" fill="#FFF"/><rect x="0.9" y="0.8" width="1.2" height="0.4" fill="#FFF"/></svg>',
+        TR: '<svg viewBox="0 0 3 2" width="48" height="34"><rect width="3" height="2" fill="#E30A17"/><circle cx="1.15" cy="1" r="0.5" fill="#FFF"/><circle cx="1.28" cy="1" r="0.4" fill="#E30A17"/></svg>',
+        AE: '<svg viewBox="0 0 4 2" width="48" height="34"><rect width="4" height="2" fill="#000"/><rect width="4" height="1.33" fill="#FFF"/><rect width="4" height="0.67" fill="#00732F"/><rect width="1" height="2" fill="#FF0000"/></svg>',
+        JP: '<svg viewBox="0 0 3 2" width="48" height="34"><rect width="3" height="2" fill="#FFF"/><circle cx="1.5" cy="1" r="0.55" fill="#BC002D"/></svg>',
+        US: '<svg viewBox="0 0 19 10" width="48" height="34"><rect width="19" height="10" fill="#B22234"/><rect y="1.5" width="19" height="1.2" fill="#FFF"/><rect y="4" width="19" height="1.2" fill="#FFF"/><rect y="6.5" width="19" height="1.2" fill="#FFF"/><rect width="8" height="5.5" fill="#3C3B6E"/></svg>',
+        GB: '<svg viewBox="0 0 60 30" width="48" height="34"><rect width="60" height="30" fill="#012169"/><path d="M0,0 L60,30 M60,0 L0,30" stroke="#FFF" stroke-width="6"/><path d="M30,0 v30 M0,15 h60" stroke="#FFF" stroke-width="10"/><path d="M30,0 v30 M0,15 h60" stroke="#C8102E" stroke-width="6"/></svg>',
+        CA: '<svg viewBox="0 0 4 2" width="48" height="34"><rect width="4" height="2" fill="#FF0000"/><rect x="1" width="2" height="2" fill="#FFF"/><circle cx="2" cy="1" r="0.45" fill="#FF0000"/></svg>',
+        IR: '<svg viewBox="0 0 3 2" width="48" height="34"><rect width="3" height="2" fill="#DA0000"/><rect width="3" height="1.33" fill="#FFF"/><rect width="3" height="0.67" fill="#239F40"/></svg>'
+      };
+      if (flags[cc]) return flags[cc];
+      if (cc && cc.length === 2) {
+        return `<svg viewBox="0 0 48 34" width="48" height="34"><rect width="48" height="34" fill="#0284c7"/><text x="24" y="22" font-size="14" font-weight="bold" fill="#fff" text-anchor="middle">${cc}</text></svg>`;
+      }
+      return `<svg viewBox="0 0 48 34" width="48" height="34"><rect width="48" height="34" fill="#1e293b"/><circle cx="24" cy="17" r="9" stroke="#38bdf8" stroke-width="2" fill="none"/></svg>`;
+    }
 
-          <div style="max-width:440px;">
-            <label style="font-size:12px;color:var(--text-muted);display:block;margin-bottom:6px;" data-i18n="backup_password"></label>
-            <input type="password" id="backupPassword" placeholder="••••••••" style="margin-bottom:12px;" />
-            <div style="display:flex;gap:10px;flex-wrap:wrap;">
-              <button id="btnExportBackup" class="btn btn-primary" data-i18n="btn_export"></button>
-              <button id="btnImportBackup" class="btn" data-i18n="btn_import"></button>
-            </div>
-          </div>
-        </div>
-      </section>
+    window.__onBackendState = function(st) {
+      currentState = st;
+      const status = st.status || 'disconnected';
+      const geo = st.geo || {};
+      const cfg = st.settings || {};
+      const spd = st.speed || {};
 
-      <!-- USER GUIDE -->
-      <section id="page-guide" class="page">
-        <div class="card">
-          <div class="card-title" data-i18n="guide_title">راهنمای کاربر</div>
-          <div id="guideContainer" style="margin-top:12px;"></div>
-        </div>
-      </section>
-    </main>
-  </div>
+      document.getElementById('statusPill').className = 'status-pill ' + status;
+      const btn = document.getElementById('mainConnectBtn');
+      btn.className = 'connect-btn ' + status;
 
-  <div id="toast" class="toast hidden"></div>
+      const statusText = document.getElementById('statusText');
+      const headline = document.getElementById('headlineText');
+      const subText = document.getElementById('subStatusText');
 
-  <script src="i18n.js"></script>
-  <script src="app.js"></script>
+      if (status === 'connected') {
+        statusText.textContent = `متصل (${st.active_mode || 'TUN'})`;
+        headline.textContent = 'ترافیک شما از طریق ProxyNet محافظت می‌شود';
+        subText.textContent = st.status_message || 'اتصال پایدار است';
+        btn.textContent = 'قطع اتصال';
+      } else if (status === 'reconnecting') {
+        statusText.textContent = `تلاش مجدد (${st.reconnect_attempt || 1})`;
+        headline.textContent = 'ارتباط قطع شد — در حال خودترمیمی و اتصال مجدد...';
+        subText.textContent = st.status_message || '';
+        btn.textContent = 'لغو و قطع اتصال';
+      } else if (status === 'connecting') {
+        statusText.textContent = 'در حال اتصال...';
+        headline.textContent = 'در حال بررسی و راه‌اندازی هسته';
+        subText.textContent = st.status_message || '';
+        btn.textContent = 'لغو';
+      } else if (status === 'error') {
+        statusText.textContent = 'خطا در اتصال';
+        headline.textContent = 'اتصال برقرار نشد';
+        subText.textContent = st.status_message || '';
+        btn.textContent = 'تلاش مجدد';
+      } else {
+        statusText.textContent = 'قطع (Disconnected)';
+        headline.textContent = 'پروکسی غیرفعال است';
+        subText.textContent = 'برای شروع روی دکمه اتصال کلیک کنید.';
+        btn.textContent = 'اتصال به پروکسی';
+      }
+
+      const alertEl = document.getElementById('diagAlert');
+      if (st.last_diagnosis && (status === 'error' || status === 'reconnecting')) {
+        alertEl.style.display = 'block';
+        alertEl.textContent = 'تشخیص خودکار علت خطا: ' + st.last_diagnosis;
+      } else {
+        alertEl.style.display = 'none';
+      }
+
+      document.getElementById('flagBox').innerHTML = renderFlagSvg(geo.country_code);
+      if (geo.detecting) {
+        document.getElementById('countryDisplay').textContent = 'در حال شناسایی کشور و پرچم...';
+      } else if (status === 'connected' && geo.country_code) {
+        document.getElementById('countryDisplay').textContent = geo.city ? `${geo.country_name_fa} (${geo.city})` : geo.country_name_fa;
+      } else if (status === 'connected') {
+        document.getElementById('countryDisplay').textContent = 'متصل (در حال دریافت مکان...)';
+      } else {
+        document.getElementById('countryDisplay').textContent = 'در انتظار اتصال...';
+      }
+
+      document.getElementById('ipDisplay').textContent = geo.ip || '---';
+      document.getElementById('pingDisplay').textContent = geo.ping_ms ? `${geo.ping_ms} ms` : '---';
+      document.getElementById('downSpeed').textContent = spd.down_text || '0 B/s';
+      document.getElementById('upSpeed').textContent = spd.up_text || '0 B/s';
+
+      if (document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
+        document.getElementById('proxyType').value = cfg.proxy_type || 'http';
+        document.getElementById('proxyHost').value = cfg.proxy_host || '192.168.1.102';
+        document.getElementById('proxyPort').value = cfg.proxy_port || 8080;
+        document.getElementById('bypassAppsInput').value = (cfg.bypass_apps || []).join('\n');
+      }
+
+      document.getElementById('swAutoReconnect').checked = !!cfg.auto_reconnect;
+      document.getElementById('swStartup').checked = !!cfg.start_with_windows;
+      document.getElementById('swAutoConnectLaunch').checked = !!cfg.auto_connect_on_launch;
+      document.getElementById('swMinimizeTray').checked = cfg.minimize_to_tray !== false;
+      document.getElementById('swKillSwitch').checked = !!cfg.kill_switch;
+      document.getElementById('swBypassIran').checked = cfg.bypass_iran !== false;
+      document.getElementById('swAdBlock').checked = cfg.ad_block !== false;
+    };
+
+    async function toggleConnect() {
+      if (!window.pywebview) return;
+      const st = currentState ? currentState.status : 'disconnected';
+      if (st === 'connected' || st === 'connecting' || st === 'reconnecting') {
+        await window.pywebview.api.disconnect();
+      } else {
+        await saveQuickProxy();
+        await window.pywebview.api.connect();
+      }
+    }
+
+    async function refreshGeoNow() {
+      if (window.pywebview) await window.pywebview.api.test_geoip();
+    }
+
+    async function refreshDiagnostics() {
+      if (!window.pywebview) return;
+      document.getElementById('diagSummary').textContent = 'در حال بررسی فایل‌ها، پورت‌ها و دسترسی به پروکسی...';
+      const res = await window.pywebview.api.run_diagnostics();
+      document.getElementById('diagSummary').textContent = res.summary || '';
+      document.getElementById('diagLogs').textContent = res.logs || '';
+    }
+
+    async function copyDiagLogs() {
+      const txt = document.getElementById('diagSummary').textContent + "\n\n" + document.getElementById('diagLogs').textContent;
+      try { await navigator.clipboard.writeText(txt); } catch (e) {}
+    }
+
+    async function saveQuickProxy() {
+      if (!window.pywebview) return;
+      await window.pywebview.api.save_settings({
+        proxy_type: document.getElementById('proxyType').value,
+        proxy_host: document.getElementById('proxyHost').value.trim(),
+        proxy_port: parseInt(document.getElementById('proxyPort').value || '8080', 10)
+      });
+    }
+
+    async function saveToggles() {
+      if (!window.pywebview) return;
+      await window.pywebview.api.save_settings({
+        auto_reconnect: document.getElementById('swAutoReconnect').checked,
+        start_with_windows: document.getElementById('swStartup').checked,
+        auto_connect_on_launch: document.getElementById('swAutoConnectLaunch').checked,
+        minimize_to_tray: document.getElementById('swMinimizeTray').checked,
+        kill_switch: document.getElementById('swKillSwitch').checked,
+        bypass_iran: document.getElementById('swBypassIran').checked,
+        ad_block: document.getElementById('swAdBlock').checked
+      });
+    }
+
+    async function saveBypassApps() {
+      if (!window.pywebview) return;
+      const lines = document.getElementById('bypassAppsInput').value.split('\n').map(s => s.trim()).filter(Boolean);
+      await window.pywebview.api.save_settings({ bypass_apps: lines });
+    }
+
+    async function loadRunningProcesses() {
+      if (!window.pywebview) return;
+      const list = await window.pywebview.api.get_processes();
+      const box = document.getElementById('procChips');
+      box.innerHTML = '';
+      list.slice(0, 24).forEach(proc => {
+        const b = document.createElement('button');
+        b.className = 'btn-secondary';
+        b.style.fontSize = '12px';
+        b.textContent = '+ ' + proc;
+        b.onclick = () => {
+          const ta = document.getElementById('bypassAppsInput');
+          if (!ta.value.includes(proc)) ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + proc;
+        };
+        box.appendChild(b);
+      });
+    }
+
+    function minimizeToTray() {
+      if (window.pywebview) window.pywebview.api.hide_to_tray();
+    }
+
+    window.addEventListener('pywebviewready', async () => {
+      const st = await window.pywebview.api.get_state();
+      window.__onBackendState(st);
+    });
+  </script>
 </body>
 </html>
