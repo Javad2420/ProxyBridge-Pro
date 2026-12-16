@@ -45,28 +45,46 @@ jobs:
           Expand-Archive -Path "wintun.zip" -DestinationPath "wintun_tmp" -Force
           Copy-Item -Path "wintun_tmp/wintun/bin/amd64/wintun.dll" -Destination "assets/core/wintun.dll" -Force
 
-          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ir.srs" -OutFile "assets/rules/geoip-ir.srs"
-          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-ir.srs" -OutFile "assets/rules/geosite-ir.srs"
-
-          $adUrls = @(
-            "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ads-all.srs",
-            "https://raw.githubusercontent.com/lyc8503/sing-box-rules/rule-set-geosite/geosite-category-ads-all.srs",
-            "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads.srs"
-          )
-          $downloadedAds = $false
-          foreach ($url in $adUrls) {
-            try {
-              Invoke-WebRequest -Uri $url -OutFile "assets/rules/geosite-ads.srs" -ErrorAction Stop
-              Write-Host "Downloaded ad-block rules from: $url"
-              $downloadedAds = $true
-              break
-            } catch {
-              Write-Host "Mirror skipped: $url"
+          function Download-RuleSet {
+            param([string]$OutFile, [string[]]$Urls)
+            foreach ($url in $Urls) {
+              try {
+                Invoke-WebRequest -Uri $url -OutFile $OutFile -ErrorAction Stop
+                $absPath = (Resolve-Path $OutFile).Path
+                $tmpCfg = Join-Path $env:TEMP "rs_check.json"
+                @{ route = @{ rule_set = @( @{ tag = "test"; type = "local"; format = "binary"; path = $absPath } ) } } | ConvertTo-Json -Depth 5 | Set-Content -Path $tmpCfg -Encoding UTF8
+                & "assets/core/sing-box.exe" check -c $tmpCfg | Out-Null
+                if ($LASTEXITCODE -eq 0) {
+                  Write-Host "OK: Downloaded & verified $OutFile from $url"
+                  return
+                }
+                Write-Host "Incompatible rule-set format from $url, trying next..."
+                Remove-Item -Path $OutFile -Force -ErrorAction SilentlyContinue
+              } catch {
+                Write-Host "Skipped mirror ($url): $($_.Exception.Message)"
+                Remove-Item -Path $OutFile -Force -ErrorAction SilentlyContinue
+              }
             }
+            Write-Host "Warning: Could not pre-bundle $OutFile; continuing build."
           }
-          if (-not $downloadedAds) {
-            Write-Host "Warning: Ad-block offline rules skipped; app will fetch online when needed."
-          }
+
+          Download-RuleSet "assets/rules/geoip-ir.srs" @(
+            "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ir.srs",
+            "https://raw.githubusercontent.com/Chocolate4U/Iran-sing-box-rules/rule-set/geoip-ir.srs",
+            "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/ir.srs"
+          )
+
+          Download-RuleSet "assets/rules/geosite-ir.srs" @(
+            "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ir.srs",
+            "https://raw.githubusercontent.com/Chocolate4U/Iran-sing-box-rules/rule-set/geosite-ir.srs",
+            "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ir.srs"
+          )
+
+          Download-RuleSet "assets/rules/geosite-ads.srs" @(
+            "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ads-all.srs",
+            "https://raw.githubusercontent.com/Chocolate4U/Iran-sing-box-rules/rule-set/geosite-ads.srs",
+            "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs"
+          )
 
       - name: Run Automated Smoke Tests & sing-box Config Check
         shell: pwsh
