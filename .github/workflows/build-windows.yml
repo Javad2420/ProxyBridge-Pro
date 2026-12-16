@@ -54,14 +54,11 @@ jobs:
                   Write-Host "OK: Downloaded & verified $OutFile from $url"
                   return
                 }
-                Write-Host "Incompatible rule-set format from $url, trying next..."
                 Remove-Item -Path $OutFile -Force -ErrorAction SilentlyContinue
               } catch {
-                Write-Host "Skipped mirror ($url): $($_.Exception.Message)"
                 Remove-Item -Path $OutFile -Force -ErrorAction SilentlyContinue
               }
             }
-            Write-Host "Warning: Could not pre-bundle $OutFile; continuing build."
           }
 
           Download-RuleSet "assets/rules/geoip-ir.srs" @(
@@ -108,12 +105,12 @@ jobs:
             $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           }
           
-          # Update setup.iss if still using old name
           $issPath = "installer/setup.iss"
           if (Test-Path $issPath) {
             $content = Get-Content $issPath -Raw
             $content = $content -replace "ProxyBridgePro", "ProxyNet"
             $content = $content -replace "ProxyBridge Pro", "ProxyNet"
+            $content = $content -replace "1\.0\.0", "1.1.0"
             Set-Content -Path $issPath -Value $content -Encoding UTF8
           }
           
@@ -134,7 +131,6 @@ jobs:
           body: |
             ## ProxyNet v1.1.0 for Windows 10 & 11 (64-bit)
 
-            - **نام برنامه:** ProxyNet (پروکسی‌نت)
             - **نسخه نصبی ویندوز (Setup Installer):** فایل `ProxyNet-Setup-v1.1.0-Win64.exe` را دانلود و نصب کنید.
             - **نسخه پرتابل بدون نیاز به نصب (Portable):** فایل `ProxyNet-Portable-v1.1.0-Win64.zip` را دانلود و اکسترکت کنید.
           files: |
