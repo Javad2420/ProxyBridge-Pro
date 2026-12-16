@@ -1,0 +1,6 @@
+pywebview>=5.1
+psutil>=5.9.8
+cryptography>=42.0.0
+requests>=2.31.0
+PySocks>=1.7.1
+Pillow>=10.0.0

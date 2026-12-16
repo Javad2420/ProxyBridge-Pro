@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ProxyBridge Pro</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="simple-mode">
+  <div class="layout">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon">PB</div>
+        <div>
+          <div class="brand-title">ProxyBridge Pro</div>
+          <div class="brand-sub" data-i18n="app_subtitle">مدیریت هوشمند پروکسی ویندوز</div>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-btn active" data-page="dashboard">⚡ <span data-i18n="nav_dashboard">داشبورد</span></button>
+        <button class="nav-btn" data-page="presets">🌐 <span data-i18n="nav_presets">پروکسی‌ها</span></button>
+        <button class="nav-btn" data-page="bypass">🧩 <span data-i18n="nav_bypass">بایپس برنامه‌ها</span></button>
+        <button class="nav-btn advanced-only" data-page="rules">🛡️ <span data-i18n="nav_rules">امنیت و قوانین</span></button>
+        <button class="nav-btn advanced-only" data-page="monitor">📊 <span data-i18n="nav_monitor">مانیتورینگ زنده</span></button>
+        <button class="nav-btn" data-page="backup">🔐 <span data-i18n="nav_backup">بکاپ امن</span></button>
+        <button class="nav-btn" data-page="guide">📘 <span data-i18n="nav_guide">راهنمای کاربر</span></button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button id="btnUiMode" class="btn btn-sm" style="width:100%"></button>
+        <div class="footer-row">
+          <select id="langSelect">
+            <option value="fa">فارسی</option>
+            <option value="en">English</option>
+            <option value="ar">العربية</option>
+            <option value="tr">Türkçe</option>
+          </select>
+          <button id="btnTheme" class="btn btn-sm" title="Theme">🌓</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main">
+      <!-- DASHBOARD -->
+      <section id="page-dashboard" class="page active">
+        <div class="card hero">
+          <div>
+            <div id="statusPill" class="status-pill">
+              <span class="dot"></span>
+              <span id="statusText">متصل نیست</span>
+            </div>
+            <div id="errorBanner" class="hidden" style="color:var(--danger);font-size:12.5px;margin-bottom:10px;"></div>
+
+            <div style="margin-bottom:10px;">
+              <label style="font-size:12px;color:var(--text-muted);display:block;margin-bottom:5px;" data-i18n="quick_select">انتخاب سریع پروکسی</label>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <select id="quickPresetSelect"></select>
+                <button id="btnQuickTest" class="btn" style="white-space:nowrap;" data-i18n="btn_test_proxy">تست سرعت و IP</button>
+              </div>
+            </div>
+
+            <div id="quickTestResult" class="test-result hidden"></div>
+          </div>
+
+          <button id="btnPower" class="power-btn">
+            <span class="power-icon">⏻</span>
+            <span id="powerLabel" data-i18n="btn_connect">اتصال به پروکسی</span>
+          </button>
+        </div>
+
+        <!-- Live Speed Stats -->
+        <div class="grid-4">
+          <div class="stat-box">
+            <div class="stat-label" data-i18n="download_speed">سرعت دانلود</div>
+            <div class="stat-val" id="statDownSpeed">0 KB/s</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label" data-i18n="upload_speed">سرعت آپلود</div>
+            <div class="stat-val" id="statUpSpeed">0 KB/s</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label" data-i18n="total_download">حجم دانلود</div>
+            <div class="stat-val" id="statTotalDown">0 MB</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label" data-i18n="uptime">مدت اتصال</div>
+            <div class="stat-val" id="statUptime">00:00:00</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <canvas id="speedChart"></canvas>
+        </div>
+
+        <div class="card">
+          <div class="card-title" data-i18n="quick_toggles">تنظیمات سریع امنیتی</div>
+          <div class="grid-2" id="quickTogglesGrid"></div>
+        </div>
+      </section>
+
+      <!-- PRESETS -->
+      <section id="page-presets" class="page">
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <div>
+              <div class="card-title" data-i18n="presets_title">لیست پروکسی‌ها</div>
+              <div class="card-desc" style="margin-bottom:0;" data-i18n="presets_desc"></div>
+            </div>
+            <button id="btnShowAddPreset" class="btn btn-primary" data-i18n="add_preset">افزودن پروکسی جدید</button>
+          </div>
+
+          <div id="presetFormCard" class="card hidden" style="background:var(--bg);margin-top:12px;">
+            <input type="hidden" id="editPresetId" />
+            <div class="grid-2" style="margin-bottom:10px;">
+              <div>
+                <label style="font-size:12px;color:var(--text-muted);" data-i18n="preset_name"></label>
+                <input type="text" id="presetName" placeholder="My Office Proxy" />
+              </div>
+              <div>
+                <label style="font-size:12px;color:var(--text-muted);" data-i18n="protocol"></label>
+                <select id="presetProtocol">
+                  <option value="http">HTTP</option>
+                  <option value="socks">SOCKS5</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-size:12px;color:var(--text-muted);" data-i18n="host"></label>
+                <input type="text" id="presetHost" placeholder="192.168.1.102" />
+              </div>
+              <div>
+                <label style="font-size:12px;color:var(--text-muted);" data-i18n="port"></label>
+                <input type="number" id="presetPort" value="8080" />
+              </div>
+              <div>
+                <label style="font-size:12px;color:var(--text-muted);" data-i18n="username"></label>
+                <input type="text" id="presetUser" />
+              </div>
+              <div>
+                <label style="font-size:12px;color:var(--text-muted);" data-i18n="password"></label>
+                <input type="password" id="presetPass" />
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button id="btnSavePreset" class="btn btn-primary" data-i18n="btn_save">ذخیره</button>
+              <button id="btnCancelPreset" class="btn" data-i18n="btn_cancel">انصراف</button>
+            </div>
+          </div>
+
+          <div id="presetsList" style="margin-top:14px;"></div>
+        </div>
+      </section>
+
+      <!-- APP BYPASS -->
+      <section id="page-bypass" class="page">
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div>
+              <div class="card-title" data-i18n="bypass_title">بایپس برنامه‌ها</div>
+              <div class="card-desc" style="margin-bottom:0;" data-i18n="bypass_desc"></div>
+            </div>
+            <button id="btnRescanApps" class="btn" data-i18n="btn_rescan">اسکن مجدد</button>
+          </div>
+
+          <div class="grid-2" style="margin-top:14px;">
+            <input type="text" id="appSearchInput" data-i18n-placeholder="search_apps" />
+            <div style="display:flex;gap:8px;">
+              <input type="text" id="customExeInput" data-i18n-placeholder="add_custom_exe" />
+              <button id="btnAddCustomExe" class="btn btn-primary" data-i18n="btn_add">افزودن</button>
+            </div>
+          </div>
+
+          <div id="appsGrid" class="app-list"></div>
+
+          <div style="margin-top:14px;display:flex;justify-content:flex-end;">
+            <button id="btnSaveBypass" class="btn btn-primary" data-i18n="btn_save">ذخیره</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- RULES & GEOIP -->
+      <section id="page-rules" class="page">
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+            <div class="card-title" style="margin:0;" data-i18n="rules_title">قوانین مسیریابی</div>
+            <button id="btnUpdateRules" class="btn btn-primary" data-i18n="btn_update_rules"></button>
+          </div>
+
+          <div class="grid-2" style="margin-bottom:14px;">
+            <div>
+              <label style="font-size:12px;color:var(--text-muted);display:block;margin-bottom:6px;" data-i18n="custom_direct_label"></label>
+              <textarea id="customDirectDomains" rows="5" placeholder="example.ir&#10;bank.ir"></textarea>
+            </div>
+            <div>
+              <label style="font-size:12px;color:var(--text-muted);display:block;margin-bottom:6px;" data-i18n="custom_block_label"></label>
+              <textarea id="customBlockDomains" rows="5" placeholder="ads.example.com"></textarea>
+            </div>
+          </div>
+
+          <button id="btnSaveRules" class="btn btn-primary" data-i18n="btn_save_rules"></button>
+        </div>
+      </section>
+
+      <!-- LIVE MONITOR -->
+      <section id="page-monitor" class="page">
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px;">
+            <div class="card-title" style="margin:0;" data-i18n="monitor_title">مانیتورینگ زنده</div>
+            <input type="text" id="connFilter" style="max-width:280px;" data-i18n-placeholder="filter_conns" />
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-i18n="col_app">برنامه</th>
+                  <th data-i18n="col_target">مقصد</th>
+                  <th data-i18n="col_net">شبکه</th>
+                  <th data-i18n="col_route">مسیر</th>
+                  <th data-i18n="col_traffic">حجم</th>
+                </tr>
+              </thead>
+              <tbody id="connsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title" data-i18n="logs_title">گزارش رویدادها</div>
+          <div id="logsBox" class="log-box"></div>
+        </div>
+      </section>
+
+      <!-- ENCRYPTED BACKUP -->
+      <section id="page-backup" class="page">
+        <div class="card">
+          <div class="card-title" data-i18n="backup_title">پشتیبان‌گیری رمزگذاری‌شده</div>
+          <div class="card-desc" data-i18n="backup_desc"></div>
+
+          <div style="max-width:440px;">
+            <label style="font-size:12px;color:var(--text-muted);display:block;margin-bottom:6px;" data-i18n="backup_password"></label>
+            <input type="password" id="backupPassword" placeholder="••••••••" style="margin-bottom:12px;" />
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <button id="btnExportBackup" class="btn btn-primary" data-i18n="btn_export"></button>
+              <button id="btnImportBackup" class="btn" data-i18n="btn_import"></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- USER GUIDE -->
+      <section id="page-guide" class="page">
+        <div class="card">
+          <div class="card-title" data-i18n="guide_title">راهنمای کاربر</div>
+          <div id="guideContainer" style="margin-top:12px;"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
