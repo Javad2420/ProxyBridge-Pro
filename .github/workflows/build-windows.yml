@@ -1,4 +1,4 @@
-name: Build ProxyNet Windows Installer
+name: Build ProxyNet v1.2.1 Windows Installer
 
 on:
   push:
@@ -86,12 +86,12 @@ jobs:
       - name: Build Windows Executable with PyInstaller
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --onedir --windowed --uac-admin --paths . --name "ProxyNet" --icon "assets/icon.ico" --collect-all webview --collect-all clr_loader --collect-all pythonnet --hidden-import socks --add-data "web;web" --add-data "assets;assets" app/main.py
+          pyinstaller --noconfirm --onedir --windowed --uac-admin --paths . --name "ProxyNet" --icon "assets/icon.ico" --collect-all webview --collect-all clr_loader --collect-all pythonnet --collect-all pystray --collect-all PIL --hidden-import socks --add-data "web;web" --add-data "assets;assets" app/main.py
 
       - name: Create Portable ZIP
         shell: pwsh
         run: |
-          Compress-Archive -Path "dist/ProxyNet/*" -DestinationPath "release/ProxyNet-Portable-v1.1.0-Win64.zip" -Force
+          Compress-Archive -Path "dist/ProxyNet/*" -DestinationPath "release/ProxyNet-Portable-v1.2.1-Win64.zip" -Force
 
       - name: Build Windows 10/11 Setup Installer (Inno Setup)
         shell: pwsh
@@ -104,16 +104,16 @@ jobs:
             choco install innosetup -y --no-progress
             $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           }
-          
+
           $issPath = "installer/setup.iss"
           if (Test-Path $issPath) {
             $content = Get-Content $issPath -Raw
             $content = $content -replace "ProxyBridgePro", "ProxyNet"
             $content = $content -replace "ProxyBridge Pro", "ProxyNet"
-            $content = $content -replace "1\.0\.0", "1.1.0"
+            $content = $content -replace "1\.0\.0|1\.1\.0|1\.2\.0", "1.2.1"
             Set-Content -Path $issPath -Value $content -Encoding UTF8
           }
-          
+
           & $iscc $issPath
 
       - name: Upload Build Artifacts
@@ -125,14 +125,19 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.0
-          name: "ProxyNet v1.1.0 (Windows 10/11)"
+          tag_name: v1.2.1
+          name: "ProxyNet v1.2.1 (Auto-Healing Core)"
           make_latest: true
           body: |
-            ## ProxyNet v1.1.0 for Windows 10 & 11 (64-bit)
+            ## ProxyNet v1.2.1 for Windows 10 & 11 (64-bit)
 
-            - **نسخه نصبی ویندوز (Setup Installer):** فایل `ProxyNet-Setup-v1.1.0-Win64.exe` را دانلود و نصب کنید.
-            - **نسخه پرتابل بدون نیاز به نصب (Portable):** فایل `ProxyNet-Portable-v1.1.0-Win64.zip` را دانلود و اکسترکت کنید.
+            - **رفع دائمی خطای `sing-box core stopped unexpectedly`:** حذف قفل بافر لاگ، مدیریت ترافیک UDP روی پروکسی HTTP و پاکسازی خودکار پورت و هسته‌های جامانده
+            - **خودترمیمی ۵ مرحله‌ای:** تغییر خودکار بین `TUN (gvisor)`، `TUN (mixed)` و حالت جایگزین `System Proxy` در صورت تداخل درایور
+            - **تب عیب‌یابی خودکار + نمایش علت فارسی خطاها**
+            - **اتصال مجدد خودکار، استارتاپ ویندوز، کنترل از نوار کنار ساعت (Tray) و نمایش خودکار پرچم و کشور**
+
+            - **نسخه نصبی ویندوز:** `ProxyNet-Setup-v1.2.1-Win64.exe`
+            - **نسخه پرتابل:** `ProxyNet-Portable-v1.2.1-Win64.zip`
           files: |
-            release/ProxyNet-Setup-v1.1.0-Win64.exe
-            release/ProxyNet-Portable-v1.1.0-Win64.zip
+            release/ProxyNet-Setup-v1.2.1-Win64.exe
+            release/ProxyNet-Portable-v1.2.1-Win64.zip
