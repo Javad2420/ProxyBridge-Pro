@@ -1,90 +1,42 @@
 import os
-from pathlib import Path
-from typing import Dict, List
 
-import psutil
+try:
+    import psutil
+    HAS_PSUTIL = True
+except Exception:
+    HAS_PSUTIL = False
 
-SYSTEM_IGNORE = {
-    "system",
-    "system idle process",
-    "registry",
-    "smss.exe",
-    "csrss.exe",
-    "wininit.exe",
-    "services.exe",
-    "lsass.exe",
-    "svchost.exe",
-    "fontdrvhost.exe",
-    "dwm.exe",
-    "conhost.exe",
-    "sihost.exe",
-    "ctfmon.exe",
-    "taskhostw.exe",
-    "runtimebroker.exe",
-    "searchhost.exe",
-    "startmenuexperiencehost.exe",
-    "shellexperiencehost.exe",
-    "textinputhost.exe",
-    "sing-box.exe",
-    "proxybridgepro.exe",
+IGNORED_PROCESSES = {
+    "system", "system idle process", "registry", "smss.exe", "csrss.exe",
+    "wininit.exe", "services.exe", "lsass.exe", "svchost.exe", "fontdrvhost.exe",
+    "winlogon.exe", "dwm.exe", "conhost.exe", "runtimebroker.exe", "sihost.exe",
+    "taskhostw.exe", "ctfmon.exe", "explorer.exe", "searchhost.exe",
+    "proxynet.exe", "proxybridgepro.exe", "sing-box.exe"
 }
 
-COMMON_APPS = [
-    {"name": "chrome.exe", "label": "Google Chrome", "category": "Browser"},
-    {"name": "msedge.exe", "label": "Microsoft Edge", "category": "Browser"},
-    {"name": "firefox.exe", "label": "Mozilla Firefox", "category": "Browser"},
-    {"name": "brave.exe", "label": "Brave Browser", "category": "Browser"},
-    {"name": "Telegram.exe", "label": "Telegram Desktop", "category": "Messaging"},
-    {"name": "Discord.exe", "label": "Discord", "category": "Messaging"},
-    {"name": "WhatsApp.exe", "label": "WhatsApp", "category": "Messaging"},
-    {"name": "IDMan.exe", "label": "Internet Download Manager (IDM)", "category": "Download"},
-    {"name": "AnyDesk.exe", "label": "AnyDesk", "category": "Remote"},
-    {"name": "RustDesk.exe", "label": "RustDesk", "category": "Remote"},
-    {"name": "steam.exe", "label": "Steam", "category": "Gaming"},
-    {"name": "EpicGamesLauncher.exe", "label": "Epic Games", "category": "Gaming"},
-    {"name": "Code.exe", "label": "VS Code", "category": "Dev"},
-    {"name": "terminal64.exe", "label": "MetaTrader 5", "category": "Finance"},
-    {"name": "Spotify.exe", "label": "Spotify", "category": "Media"},
+FALLBACK_PROCESSES = [
+    "chrome.exe", "msedge.exe", "firefox.exe", "Telegram.exe",
+    "IDMan.exe", "terminal64.exe", "Discord.exe", "Code.exe"
 ]
 
 
-def scan_apps() -> List[Dict[str, object]]:
-    found: Dict[str, Dict[str, object]] = {}
+def list_running_processes() -> list[str]:
+    if not HAS_PSUTIL:
+        return list(FALLBACK_PROCESSES)
 
-    # 1. Running user processes
-    for proc in psutil.process_iter(["name", "exe"]):
-        try:
-            name = proc.info.get("name") or ""
-            if not name or not name.lower().endswith(".exe"):
+    found = set()
+    try:
+        for proc in psutil.process_iter(["name"]):
+            name = (proc.info.get("name") or "").strip()
+            if not name:
                 continue
             low = name.lower()
-            if low in SYSTEM_IGNORE:
+            if os.name == "nt" and not low.endswith(".exe"):
                 continue
-            if low not in found:
-                found[low] = {
-                    "name": name,
-                    "label": name.replace(".exe", ""),
-                    "path": proc.info.get("exe") or "",
-                    "running": True,
-                }
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            continue
+            if low in IGNORED_PROCESSES:
+                continue
+            found.add(name)
+    except Exception:
+        return list(FALLBACK_PROCESSES)
 
-    # 2. Merge well-known apps for quick one-click selection
-    for app in COMMON_APPS:
-        low = app["name"].lower()
-        if low in found:
-            found[low]["label"] = app["label"]
-        else:
-            found[low] = {
-                "name": app["name"],
-                "label": app["label"],
-                "path": "",
-                "running": False,
-            }
-
-    # Sort: running apps first, then alphabetically
-    return sorted(
-        found.values(),
-        key=lambda x: (not bool(x["running"]), str(x["label"]).lower()),
-    )
+    return sorted(found, key=lambda s: s.lower()) or list(FALLBACK_PROCESSES)

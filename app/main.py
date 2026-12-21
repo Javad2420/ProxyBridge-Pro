@@ -34,6 +34,25 @@ class ProxyNetApi:
     def connect(self):
         return self.engine.connect()
 
+    def connect_provider(self, provider, extra_settings=None):
+        return self.engine.connect_provider(provider, extra_settings)
+
+    def get_plugins_status(self):
+        return {
+            "status": self.engine.plugins.get_status(),
+            "logs": self.engine.plugins.get_logs(max_lines=40),
+        }
+
+    def open_plugins_folder(self):
+        p = self.engine.plugins.user_plugins_dir
+        p.mkdir(parents=True, exist_ok=True)
+        try:
+            if os.name == "nt":
+                os.startfile(str(p))
+        except Exception:
+            pass
+        return str(p)
+
     def disconnect(self):
         return self.engine.disconnect()
 
@@ -93,9 +112,10 @@ class TrayController:
         status = st.get("status", "disconnected")
         geo = st.get("geo", {})
         if status == "connected":
+            prov = st.get("active_provider_label") or ""
             country = geo.get("country_name_fa") or "متصل"
             ip = geo.get("ip", "---")
-            return f"وضعیت: متصل | {country} ({ip})"
+            return f"وضعیت: متصل ({prov}) | {country} ({ip})"
         elif status == "reconnecting":
             att = st.get("reconnect_attempt", 1)
             return f"وضعیت: تلاش مجدد نامحدود ({att})..."
@@ -230,7 +250,7 @@ def main():
     tray.start()
 
     window = webview.create_window(
-        title="ProxyNet v1.2.3",
+        title="ProxyNet v1.3.0",
         url=html_path.as_uri(),
         js_api=api,
         width=1000,
