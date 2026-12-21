@@ -98,7 +98,7 @@ class TrayController:
             return f"وضعیت: متصل | {country} ({ip})"
         elif status == "reconnecting":
             att = st.get("reconnect_attempt", 1)
-            return f"وضعیت: تلاش مجدد ({att})..."
+            return f"وضعیت: تلاش مجدد نامحدود ({att})..."
         elif status == "connecting":
             return "وضعیت: در حال اتصال..."
         return "وضعیت: قطع (Disconnected)"
@@ -171,7 +171,7 @@ class TrayController:
                 self.icon.title = f"ProxyNet — متصل ({country} {ip})".strip()[:63]
             elif status == "reconnecting":
                 att = state.get("reconnect_attempt", 1)
-                self.icon.title = f"ProxyNet — تلاش مجدد ({att})..."[:63]
+                self.icon.title = f"ProxyNet — تلاش مجدد نامحدود ({att})..."[:63]
             else:
                 self.icon.title = "ProxyNet — قطع"
             self.icon.update_menu()
@@ -230,7 +230,7 @@ def main():
     tray.start()
 
     window = webview.create_window(
-        title="ProxyNet v1.2.1",
+        title="ProxyNet v1.2.3",
         url=html_path.as_uri(),
         js_api=api,
         width=1000,
