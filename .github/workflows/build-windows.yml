@@ -1,4 +1,4 @@
-name: Build ProxyNet v1.2.1 Windows Installer
+name: Build ProxyNet v1.2.3 Windows Installer
 
 on:
   push:
@@ -27,6 +27,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
+
+      - name: Ensure App Icon Exists (Preserves Original v1 Icon)
+        shell: pwsh
+        run: python scripts/ensure_icon.py
 
       - name: Download sing-box Core (v1.10.7), WinTUN & Offline Rule-Sets
         shell: pwsh
@@ -91,7 +95,7 @@ jobs:
       - name: Create Portable ZIP
         shell: pwsh
         run: |
-          Compress-Archive -Path "dist/ProxyNet/*" -DestinationPath "release/ProxyNet-Portable-v1.2.1-Win64.zip" -Force
+          Compress-Archive -Path "dist/ProxyNet/*" -DestinationPath "release/ProxyNet-Portable-v1.2.3-Win64.zip" -Force
 
       - name: Build Windows 10/11 Setup Installer (Inno Setup)
         shell: pwsh
@@ -110,7 +114,7 @@ jobs:
             $content = Get-Content $issPath -Raw
             $content = $content -replace "ProxyBridgePro", "ProxyNet"
             $content = $content -replace "ProxyBridge Pro", "ProxyNet"
-            $content = $content -replace "1\.0\.0|1\.1\.0|1\.2\.0", "1.2.1"
+            $content = $content -replace "1\.0\.0|1\.1\.0|1\.2\.0|1\.2\.1|1\.2\.2", "1.2.3"
             Set-Content -Path $issPath -Value $content -Encoding UTF8
           }
 
@@ -125,19 +129,23 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2.1
-          name: "ProxyNet v1.2.1 (Auto-Healing Core)"
+          tag_name: v1.2.3
+          name: "ProxyNet v1.2.3 (Zero-PowerShell Firewall & Unlimited Traffic Reconnect)"
           make_latest: true
           body: |
-            ## ProxyNet v1.2.1 for Windows 10 & 11 (64-bit)
+            ## ProxyNet v1.2.3 for Windows 10 & 11 (64-bit)
 
-            - **رفع دائمی خطای `sing-box core stopped unexpectedly`:** حذف قفل بافر لاگ، مدیریت ترافیک UDP روی پروکسی HTTP و پاکسازی خودکار پورت و هسته‌های جامانده
-            - **خودترمیمی ۵ مرحله‌ای:** تغییر خودکار بین `TUN (gvisor)`، `TUN (mixed)` و حالت جایگزین `System Proxy` در صورت تداخل درایور
-            - **تب عیب‌یابی خودکار + نمایش علت فارسی خطاها**
-            - **اتصال مجدد خودکار، استارتاپ ویندوز، کنترل از نوار کنار ساعت (Tray) و نمایش خودکار پرچم و کشور**
+            - **رفع قطعی مشکل مسدود شدن TCP روی فایروال Public:** حالت پیش‌فرض `gvisor` + ثبت خودکار قانون `profile=any` در نصاب و پیش از هر اتصال
+            - **خروج تمیز `sing-box` و جلوگیری از ماندن `sing-tun Tunnel`:** ارسال `CTRL_C_EVENT` و انتظار واقعی برای آماده شدن TUN (`started at`)
+            - **هشدار خودکار تداخل VPNهای فعال** (مثل Windscribe)
+            - **اتصال مجدد خودکار و نامحدود + تشخیص قطعی واقعی ترافیک (Traffic Watchdog):** بررسی دوره‌ای عبور واقعی اینترنت از پروکسی و تلاش نامحدود برای اتصال مجدد تا زمان برقراری ارتباط
+            - **اجرا هنگام شروع ویندوز (Task Scheduler UAC-Safe)**
+            - **کنترل کامل از نوار کنار ساعت ویندوز (System Tray)**
+            - **نمایش خودکار نام فارسی کشور، پرچم SVG و IP عمومی**
+            - **تب عیب‌یابی خودکار و کپی گزارش خطا**
 
-            - **نسخه نصبی ویندوز:** `ProxyNet-Setup-v1.2.1-Win64.exe`
-            - **نسخه پرتابل:** `ProxyNet-Portable-v1.2.1-Win64.zip`
+            - **نسخه نصبی ویندوز:** `ProxyNet-Setup-v1.2.3-Win64.exe`
+            - **نسخه پرتابل:** `ProxyNet-Portable-v1.2.3-Win64.zip`
           files: |
-            release/ProxyNet-Setup-v1.2.1-Win64.exe
-            release/ProxyNet-Portable-v1.2.1-Win64.zip
+            release/ProxyNet-Setup-v1.2.3-Win64.exe
+            release/ProxyNet-Portable-v1.2.3-Win64.zip
