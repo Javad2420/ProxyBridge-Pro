@@ -9,6 +9,7 @@ import subprocess
 from collections import deque
 from pathlib import Path
 import requests
+from app.tunnel_plugins import TunnelPluginManager, PLUGIN_PROCESS_NAMES, PROVIDER_LABELS
 
 try:
     import psutil
@@ -25,7 +26,7 @@ else:
     winreg = None
 
 APP_NAME = "ProxyNet"
-APP_VERSION = "1.2.3"
+APP_VERSION = "1.3.0"
 
 PERSIAN_COUNTRIES = {
     "DE": "آلمان", "NL": "هلند", "US": "ایالات متحده آمریکا", "GB": "انگلستان",
@@ -53,7 +54,7 @@ ANTI_LOOP_PROCESSES = [
     "clash.exe",
     "nekoray.exe",
     "nekobox.exe"
-]
+] + PLUGIN_PROCESS_NAMES
 
 CONFLICTING_VPNS = {
     "windscribe.exe": "Windscribe",
@@ -83,6 +84,20 @@ DEFAULT_CONFIG = {
     "kill_switch": False,
     "auto_reconnect": True,
     "traffic_watchdog": True,
+    "active_provider": "custom",
+    "warp_scan": True,
+    "warp_endpoint": "",
+    "warp_key": "",
+    "masque_mode": "usque",
+    "masque_external_port": 40000,
+    "masque_extra_args": "",
+    "tor_mode": "bundled",
+    "tor_protocol": "snowflake",
+    "tor_bridges": "",
+    "tor_external_port": 9150,
+    "psiphon_country": "",
+    "psiphon_local_type": "socks",
+    "psiphon_local_port": 1080,
     "auto_connect_on_launch": False,
     "start_with_windows": False,
     "minimize_to_tray": True,
@@ -200,6 +215,8 @@ class ProxyNetEngine:
             "country_name_en": "", "city": "", "ping_ms": 0, "detecting": False
         }
 
+        self._active_upstream = None
+        self.plugins = TunnelPluginManager(self.base_dir, self.data_dir, log_callback=self._append_log)
         self.settings = self._load_settings()
         self._monitor_thread = threading.Thread(target=self._connection_watchdog_loop, daemon=True)
         self._monitor_thread.start()
@@ -224,6 +241,9 @@ class ProxyNetEngine:
             parts.append("=== گزارش داخلی ProxyNet ===\n" + mem_tail)
         if disk_tail:
             parts.append("=== گزارش هسته sing-box ===\n" + disk_tail)
+        ptail = self.plugins.get_logs(max_lines=45)
+        if ptail:
+            parts.append("=== گزارش سرویس داخلی (Plugin) ===\n" + ptail)
         return "\n\n".join(parts) if parts else "هنوز گزارشی ثبت نشده است."
 
     def _load_settings(self) -> dict:
@@ -243,10 +263,11 @@ class ProxyNetEngine:
             old_startup = self.settings.get("start_with_windows", False)
             old_ks = self.settings.get("kill_switch", False)
             self.settings.update(new_settings)
-            try:
-                self.settings["proxy_port"] = int(self.settings.get("proxy_port", 8080))
-            except Exception:
-                self.settings["proxy_port"] = 8080
+            for pk, dv in (("proxy_port", 8080), ("masque_external_port", 40000), ("tor_external_port", 9150), ("psiphon_local_port", 1080)):
+                try:
+                    self.settings[pk] = int(self.settings.get(pk, dv))
+                except Exception:
+                    self.settings[pk] = dv
 
             if "start_with_windows" in new_settings and new_settings["start_with_windows"] != old_startup:
                 ok, _ = self.set_windows_startup(bool(new_settings["start_with_windows"]))
@@ -282,6 +303,9 @@ class ProxyNetEngine:
                 "status_message": self._status_message,
                 "last_diagnosis": self._last_diagnosis,
                 "active_mode": self._active_mode,
+                "active_provider": self.settings.get("active_provider", "custom"),
+                "active_provider_label": PROVIDER_LABELS.get(self.settings.get("active_provider", "custom"), "پروکسی دستی"),
+                "plugins": self.plugins.get_status(),
                 "is_admin": is_admin(),
                 "reconnect_attempt": self._reconnect_attempt,
                 "settings": dict(self.settings),
@@ -388,7 +412,12 @@ class ProxyNetEngine:
     def _apply_kill_switch(self, enable: bool):
         if os.name != "nt":
             return
-        rules = ("ProxyNet_KillSwitch_BlockAll", "ProxyNet_KillSwitch_AllowProxy", "ProxyNet_KillSwitch_AllowCore")
+        rules = [
+            "ProxyNet_KillSwitch_BlockAll",
+            "ProxyNet_KillSwitch_AllowProxy",
+            "ProxyNet_KillSwitch_AllowCore",
+            "ProxyNet_KillSwitch_AllowLoopback",
+        ] + [f"ProxyNet_KillSwitch_AllowPlugin_{i}" for i in range(6)]
         try:
             for r in rules:
                 subprocess.run(
@@ -408,6 +437,18 @@ class ProxyNetEngine:
                     subprocess.run(
                         ["netsh", "advfirewall", "firewall", "add", "rule",
                          f"name={rules[2]}", "dir=out", "action=allow", f"program={self.singbox_bin}"],
+                        capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW
+                    )
+                subprocess.run(
+                    ["netsh", "advfirewall", "firewall", "add", "rule",
+                     f"name={rules[3]}", "dir=out", "action=allow", "remoteip=127.0.0.1", "profile=any"],
+                    capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW
+                )
+                for idx, pexe in enumerate(self.plugins.get_allowed_executables()[:6]):
+                    subprocess.run(
+                        ["netsh", "advfirewall", "firewall", "add", "rule",
+                         f"name=ProxyNet_KillSwitch_AllowPlugin_{idx}", "dir=out", "action=allow",
+                         f"program={pexe}", "profile=any"],
                         capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW
                     )
                 subprocess.run(
@@ -526,6 +567,15 @@ class ProxyNetEngine:
         vpns = self.detect_conflicting_vpns()
         checks.append(("تداخل VPN فعال دیگر", len(vpns) == 0, "موردی یافت نشد" if not vpns else f"هشدار: {', '.join(vpns)} در حال اجراست (حتماً خاموش کنید)"))
 
+        pst = self.plugins.get_status()
+        installed = []
+        if pst["warp_plus_ready"]:
+            installed.append("WARP-Plus (WARP/Gool/Psiphon)")
+        if pst["usque_ready"]:
+            installed.append("Usque (MASQUE)")
+        if pst["tor_ready"]:
+            installed.append("Tor")
+        checks.append(("هسته‌های داخلی نصب‌شده", len(installed) > 0, ", ".join(installed) if installed else "هنوز نصب نشده (از تب سرویس‌های داخلی بررسی کنید)"))
         ok_up, ms = self.check_upstream_reachable(timeout=3.0)
         host = self.settings.get("proxy_host", "192.168.1.102")
         port = self.settings.get("proxy_port", 8080)
@@ -544,12 +594,19 @@ class ProxyNetEngine:
         }
 
     # ---------------- ساخت کانفیگ مقاوم sing-box v1.10.7 ----------------
-    def build_singbox_config(self, use_tun=True, tun_stack="gvisor", mixed_port=10808, use_rule_sets=True, tun_name="ProxyNetTUN") -> dict:
-        ptype = self.settings.get("proxy_type", "http").lower()
-        host = self.settings.get("proxy_host", "192.168.1.102").strip()
-        port = int(self.settings.get("proxy_port", 8080))
-        user = self.settings.get("proxy_user", "").strip()
-        pwd = self.settings.get("proxy_pass", "").strip()
+    def build_singbox_config(self, use_tun=True, tun_stack="gvisor", mixed_port=10808, use_rule_sets=True, tun_name="ProxyNetTUN", upstream_override=None, block_udp=None) -> dict:
+        if isinstance(upstream_override, dict):
+            ptype = str(upstream_override.get("type", "socks")).lower()
+            host = str(upstream_override.get("host", "127.0.0.1")).strip()
+            port = int(upstream_override.get("port", 10820))
+            user = str(upstream_override.get("user", "")).strip()
+            pwd = str(upstream_override.get("password", "")).strip()
+        else:
+            ptype = self.settings.get("proxy_type", "http").lower()
+            host = self.settings.get("proxy_host", "192.168.1.102").strip()
+            port = int(self.settings.get("proxy_port", 8080))
+            user = self.settings.get("proxy_user", "").strip()
+            pwd = self.settings.get("proxy_pass", "").strip()
 
         outbound_proxy = {
             "type": "socks" if ptype in ("socks", "socks5") else "http",
@@ -587,7 +644,8 @@ class ProxyNetEngine:
             {"protocol": "dns", "outbound": "dns-out"},
             {"ip_is_private": True, "outbound": "direct"}
         ]
-        if outbound_proxy["type"] == "http":
+        should_block_udp = (outbound_proxy["type"] == "http") if block_udp is None else bool(block_udp)
+        if should_block_udp:
             rules.append({"network": "udp", "outbound": "block"})
 
         bypass_list = list(set(ANTI_LOOP_PROCESSES + list(self.settings.get("bypass_apps", []))))
@@ -654,9 +712,16 @@ class ProxyNetEngine:
             return False, str(e)
 
     # ---------------- تشخیص سریع کشور، پرچم و IP ----------------
-    def check_upstream_reachable(self, timeout=3.0):
-        host = self.settings.get("proxy_host", "192.168.1.102").strip()
-        port = int(self.settings.get("proxy_port", 8080))
+    def check_upstream_reachable(self, timeout=3.0, host=None, port=None):
+        if host is None or port is None:
+            up = self._active_upstream if (self._status in ("connected", "connecting") and self._active_upstream) else None
+            if up:
+                host = up["host"]
+                port = up["port"]
+            else:
+                host = self.settings.get("proxy_host", "192.168.1.102").strip()
+                port = int(self.settings.get("proxy_port", 8080))
+        port = int(port)
         t0 = time.perf_counter()
         try:
             with socket.create_connection((host, port), timeout=timeout):
@@ -707,7 +772,8 @@ class ProxyNetEngine:
         for url, kind in endpoints:
             try:
                 t0 = time.perf_counter()
-                r = requests.get(url, proxies=proxies, timeout=5.5)
+                geo_timeout = 9.5 if self.settings.get("active_provider") == "tor" else 5.5
+                r = requests.get(url, proxies=proxies, timeout=geo_timeout)
                 ms = max(1, int((time.perf_counter() - t0) * 1000))
                 if r.status_code == 200:
                     data = r.json()
@@ -850,18 +916,46 @@ class ProxyNetEngine:
         return False, err
 
     def _start_core_once(self):
-        reachable, ping_ms = self.check_upstream_reachable(timeout=3.5)
-        if not reachable:
-            host = self.settings.get("proxy_host", "192.168.1.102")
-            port = self.settings.get("proxy_port", 8080)
-            msg = f"سرور پروکسی ({host}:{port}) در دسترس نیست"
-            self._append_log(msg)
-            return False, msg, self._diagnose_error_fa("refused")
+        provider = str(self.settings.get("active_provider", "custom") or "custom").strip().lower()
+        provider_label = PROVIDER_LABELS.get(provider, "پروکسی دستی")
 
         if not self.singbox_bin.exists():
             diag = self._diagnose_error_fa("")
             self._append_log(diag)
             return False, "فایل هسته sing-box.exe یافت نشد", diag
+
+        self.plugins.stop()
+        upstream_override = None
+        ping_ms = 0
+        block_udp = None
+
+        if provider == "custom":
+            host = self.settings.get("proxy_host", "192.168.1.102").strip()
+            port = int(self.settings.get("proxy_port", 8080))
+            reachable, ping_ms = self.check_upstream_reachable(timeout=3.5, host=host, port=port)
+            if not reachable:
+                msg = f"سرور پروکسی ({host}:{port}) در دسترس نیست"
+                self._append_log(msg)
+                return False, msg, self._diagnose_error_fa("refused")
+            self._active_upstream = {
+                "type": self.settings.get("proxy_type", "http").lower(),
+                "host": host, "port": port, "provider": "custom"
+            }
+        else:
+            with self._lock:
+                self._status_message = f"در حال راه‌اندازی {provider_label}..."
+            self._notify()
+            ok_p, ptype, phost, pport, pmsg = self.plugins.start(
+                provider, dict(self.settings), find_free_local_port, cancel_event=self._cancel_reconnect
+            )
+            if not ok_p:
+                self._append_log(pmsg)
+                return False, f"خطا در {provider_label}", pmsg
+            upstream_override = {"type": ptype, "host": phost, "port": pport}
+            self._active_upstream = {"type": ptype, "host": phost, "port": pport, "provider": provider}
+            block_udp = provider in ("tor", "psiphon_cfon", "psiphon_local") or (ptype == "http")
+            if self.settings.get("kill_switch", False):
+                self._apply_kill_switch(True)
 
         vpns = self.detect_conflicting_vpns()
         vpn_warn = ""
@@ -874,4 +968,299 @@ class ProxyNetEngine:
 
         mixed_port = find_free_local_port(10808)
         self._active_mixed_port = mixed_port
-        want_tun = bool(self.settings
+        want_tun = bool(self.settings.get("tun_mode", True)) and is_admin() and self.wintun_dll.exists()
+
+        strategies = []
+        if want_tun:
+            strategies.append(("TUN (gvisor)", True, "gvisor", True, "ProxyNetTUN"))
+            strategies.append(("TUN (mixed)", True, "mixed", True, "ProxyNetTUN2"))
+            strategies.append(("TUN (حالت ایمن)", True, "gvisor", False, "ProxyNetTUN3"))
+        strategies.append(("System Proxy (جایگزین خودکار)", False, "gvisor", True, "ProxyNetTUN"))
+        strategies.append(("System Proxy (حالت ایمن)", False, "gvisor", False, "ProxyNetTUN"))
+
+        last_raw_err = ""
+        for label, use_tun, stack, use_rs, tun_name in strategies:
+            if self._manual_disconnect or self._cancel_reconnect.is_set():
+                self.plugins.stop()
+                return False, "لغو شد", ""
+            self._append_log(f"تلاش راه‌اندازی هسته ({provider_label}) با حالت: {label} (پورت {mixed_port})")
+            cfg = self.build_singbox_config(
+                use_tun=use_tun, tun_stack=stack, mixed_port=mixed_port,
+                use_rule_sets=use_rs, tun_name=tun_name,
+                upstream_override=upstream_override, block_udp=block_udp
+            )
+            ok, raw_err = self._spawn_singbox(cfg, use_tun=use_tun, tun_name=tun_name)
+            if ok:
+                with self._lock:
+                    self._active_mode = label
+                    self.geo_info["ping_ms"] = ping_ms
+                    self._last_diagnosis = vpn_warn if (use_tun and vpn_warn) else ""
+                if not use_tun:
+                    self._set_windows_system_proxy(True, port=mixed_port)
+                else:
+                    self._set_windows_system_proxy(False)
+                self._append_log(f"هسته با موفقیت در حالت {provider_label} / {label} آماده و پایدار شد.")
+                return True, f"متصل — {provider_label} ({label})", ""
+            last_raw_err = raw_err
+            time.sleep(0.7)
+
+        self.plugins.stop()
+        diag = self._diagnose_error_fa(last_raw_err)
+        if vpn_warn:
+            diag = f"{diag} | {vpn_warn}"
+        return False, "خطا در اجرای هسته sing-box", diag
+
+    def connect_provider(self, provider: str, extra_settings: dict | None = None) -> dict:
+        updates = dict(extra_settings or {})
+        updates["active_provider"] = str(provider or "custom").strip().lower()
+        self.save_settings(updates)
+        if self._status in ("connected", "connecting", "reconnecting"):
+            self.disconnect()
+        return self.connect()
+
+    def connect(self) -> dict:
+        with self._lock:
+            self._manual_disconnect = False
+            self._cancel_reconnect.clear()
+            self._reconnect_attempt = 0
+            self._status = "connecting"
+            self._status_message = "در حال تنظیم فایروال و انتظار برای آماده شدن TUN..."
+            self._last_diagnosis = ""
+            if self.settings.get("kill_switch", False):
+                self._apply_kill_switch(True)
+        self._notify()
+
+        ok, msg, diag = self._start_core_once()
+        if ok:
+            with self._lock:
+                self._status = "connected"
+                self._status_message = msg
+                self._reconnect_attempt = 0
+                self._connected_at = time.monotonic()
+                self._consecutive_upstream_failures = 0
+                self._consecutive_traffic_failures = 0
+                self._last_traffic_probe_ts = self._connected_at
+                self._reconnecting_reason = ""
+            self._notify()
+            threading.Thread(target=self.detect_exit_geoip, daemon=True).start()
+        else:
+            if self.settings.get("auto_reconnect", True) and not self._manual_disconnect:
+                with self._lock:
+                    self._status = "reconnecting"
+                    self._reconnect_attempt = 1
+                    self._last_diagnosis = diag
+                    self._status_message = f"{msg} — تلاش مجدد نامحدود (تلاش ۱)..."
+                self._notify()
+            else:
+                with self._lock:
+                    self._status = "error"
+                    self._last_diagnosis = diag
+                    self._status_message = msg
+                    if not self.settings.get("kill_switch", False):
+                        self._apply_kill_switch(False)
+                self._notify()
+        return self.get_full_state()
+
+    def disconnect(self) -> dict:
+        with self._lock:
+            self._manual_disconnect = True
+            self._cancel_reconnect.set()
+            self._reconnect_attempt = 0
+            self._terminate_core_process()
+            self.plugins.stop()
+            self._active_upstream = None
+            self._set_windows_system_proxy(False)
+            self._apply_kill_switch(False)
+            self._status = "disconnected"
+            self._status_message = "اتصال قطع شد"
+            self._last_diagnosis = ""
+            self._connected_at = 0.0
+            self._consecutive_upstream_failures = 0
+            self._consecutive_traffic_failures = 0
+            self._reconnecting_reason = ""
+            self.speed_info = {"down_bps": 0, "up_bps": 0, "down_text": "0 B/s", "up_text": "0 B/s"}
+            self._last_net_sample = None
+            self.geo_info = {
+                "ip": "---", "country_code": "", "country_name_fa": "نامشخص",
+                "country_name_en": "", "city": "", "ping_ms": 0, "detecting": False
+            }
+        self._notify()
+        return self.get_full_state()
+
+    def _sample_speed(self):
+        if not HAS_PSUTIL:
+            return
+        try:
+            counters = psutil.net_io_counters(pernic=True)
+            chosen = None
+            for k, v in counters.items():
+                if "proxynet" in k.lower():
+                    chosen = v
+                    break
+            if chosen is None:
+                chosen = psutil.net_io_counters()
+            now = time.monotonic()
+            if self._last_net_sample is not None:
+                prev_t, prev_recv, prev_sent = self._last_net_sample
+                dt = max(0.5, now - prev_t)
+                down = max(0.0, (chosen.bytes_recv - prev_recv) / dt)
+                up = max(0.0, (chosen.bytes_sent - prev_sent) / dt)
+                with self._lock:
+                    self.speed_info = {
+                        "down_bps": int(down), "up_bps": int(up),
+                        "down_text": format_speed(down), "up_text": format_speed(up)
+                    }
+            self._last_net_sample = (now, chosen.bytes_recv, chosen.bytes_sent)
+        except Exception:
+            pass
+
+    def _connection_watchdog_loop(self):
+        backoff_steps = [3, 5, 5, 8, 10, 12, 15]
+        tick = 0
+        while not self._stop_threads.is_set():
+            time.sleep(2.0)
+            tick += 1
+            if self._manual_disconnect:
+                continue
+
+            with self._lock:
+                cur_status = self._status
+                auto_rec = bool(self.settings.get("auto_reconnect", True))
+                traffic_wd = bool(self.settings.get("traffic_watchdog", True))
+                connected_at = self._connected_at
+                detecting_geo = bool(self.geo_info.get("detecting", False))
+
+            if cur_status == "connected":
+                self._sample_speed()
+                core_alive = (self._process is not None and self._process.poll() is None)
+                plugin_alive = self.plugins.is_alive()
+
+                if not plugin_alive:
+                    p_err = self.plugins.get_status().get("last_error") or "هسته سرویس داخلی متوقف شد"
+                    self._append_log(f"Watchdog: سرویس داخلی متوقف شد: {p_err}")
+                    self._trigger_drop_or_reconnect(auto_rec, "plugin", p_err, "سرویس داخلی متوقف شد")
+                    continue
+
+                if not core_alive:
+                    raw_err = self._read_recent_core_error()
+                    diag = self._diagnose_error_fa(raw_err)
+                    self._append_log(f"Watchdog: هسته متوقف شد: {raw_err}")
+                    self._trigger_drop_or_reconnect(auto_rec, "core", diag, "هسته پروکسی متوقف شد")
+                    continue
+
+                # بررسی دسترسی TCP به پروکسی مبدأ (هر ۴ ثانیه، نیاز به ۲ خطای پیاپی برای جلوگیری از حساسیت کاذب)
+                if tick % 2 == 0:
+                    upstream_ok, ping_ms = self.check_upstream_reachable(timeout=3.0)
+                    if upstream_ok:
+                        with self._lock:
+                            self._consecutive_upstream_failures = 0
+                            if ping_ms:
+                                self.geo_info["ping_ms"] = ping_ms
+                    else:
+                        with self._lock:
+                            self._consecutive_upstream_failures += 1
+                            fails = self._consecutive_upstream_failures
+                        self._append_log(f"Watchdog: پروکسی مبدأ پاسخ نداد ({fails}/2)")
+                        if fails >= 2:
+                            diag = self._diagnose_error_fa("upstream_unreachable")
+                            self._trigger_drop_or_reconnect(auto_rec, "upstream", diag, "اتصال به پروکسی مبدأ قطع شد")
+                            continue
+
+                # بررسی واقعی عبور ترافیک (هر ۱۸ ثانیه در حالت عادی، و هر ۴ ثانیه پس از اولین خطا؛ ۳ خطای پیاپی = قطع ترافیک)
+                now = time.monotonic()
+                is_tor = (self.settings.get("active_provider") == "tor")
+                grace = 28.0 if is_tor else 14.0
+                if traffic_wd and (not detecting_geo) and (now - connected_at >= grace):
+                    with self._lock:
+                        t_fails = self._consecutive_traffic_failures
+                        last_probe = self._last_traffic_probe_ts
+                    interval = (6.0 if t_fails > 0 else 28.0) if is_tor else (4.0 if t_fails > 0 else 18.0)
+                    if (now - last_probe) >= interval:
+                        with self._lock:
+                            self._last_traffic_probe_ts = now
+                        t_ok, t_ms = self.check_end_to_end_traffic(timeout=8.5 if is_tor else 4.5)
+                        if self._manual_disconnect or self._stop_threads.is_set():
+                            continue
+                        if t_ok:
+                            with self._lock:
+                                if self._consecutive_traffic_failures > 0:
+                                    self._append_log("Watchdog: عبور ترافیک دوباره برقرار شد.")
+                                self._consecutive_traffic_failures = 0
+                                if t_ms:
+                                    self.geo_info["ping_ms"] = t_ms
+                        else:
+                            with self._lock:
+                                self._consecutive_traffic_failures += 1
+                                t_fails = self._consecutive_traffic_failures
+                            self._append_log(f"Watchdog: ترافیک از پروکسی عبور نکرد ({t_fails}/3)")
+                            if t_fails >= 3:
+                                diag = "اتصال به پروکسی برقرار بود اما ترافیک اینترنت عبور نمی‌کرد (احتمالاً اینترنت دستگاه مبدأ قطع شده است)."
+                                self._trigger_drop_or_reconnect(auto_rec, "traffic", diag, "ترافیک پروکسی قطع شد")
+                                continue
+
+                self._notify()
+
+            elif cur_status == "reconnecting":
+                if self._manual_disconnect or self._cancel_reconnect.is_set():
+                    continue
+                if not auto_rec:
+                    with self._lock:
+                        self._status = "disconnected"
+                        self._status_message = "تلاش مجدد خودکار غیرفعال شد"
+                    self._notify()
+                    continue
+
+                with self._lock:
+                    attempt = max(1, self._reconnect_attempt)
+                    self._status_message = f"تلاش نامحدود برای اتصال مجدد (تلاش {attempt})..."
+                self._notify()
+
+                ok, msg, diag = self._start_core_once()
+                if self._manual_disconnect or self._cancel_reconnect.is_set():
+                    self._terminate_core_process()
+                    continue
+
+                if ok:
+                    with self._lock:
+                        self._status = "connected"
+                        self._status_message = f"اتصال مجدد برقرار شد (تلاش {attempt})"
+                        self._reconnect_attempt = 0
+                        self._connected_at = time.monotonic()
+                        self._consecutive_upstream_failures = 0
+                        self._consecutive_traffic_failures = 0
+                        self._last_traffic_probe_ts = self._connected_at
+                        self._reconnecting_reason = ""
+                    self._notify()
+                    threading.Thread(target=self.detect_exit_geoip, daemon=True).start()
+                else:
+                    delay = backoff_steps[min(attempt - 1, len(backoff_steps) - 1)]
+                    with self._lock:
+                        self._reconnect_attempt = attempt + 1
+                        self._last_diagnosis = diag
+                        self._status_message = f"ناموفق — تلاش {attempt + 1} (نامحدود) تا {delay} ثانیه دیگر..."
+                    self._notify()
+                    self._cancel_reconnect.wait(timeout=delay)
+
+    def _trigger_drop_or_reconnect(self, auto_rec: bool, reason: str, diag: str, short_msg: str):
+        self._terminate_core_process()
+        self.plugins.stop()
+        self._active_upstream = None
+        self._set_windows_system_proxy(False)
+        with self._lock:
+            self._consecutive_upstream_failures = 0
+            self._consecutive_traffic_failures = 0
+            self._reconnecting_reason = reason
+            if not auto_rec:
+                self._status = "error"
+                self._last_diagnosis = diag
+                self._status_message = short_msg
+            else:
+                self._status = "reconnecting"
+                self._reconnect_attempt = 1
+                self._last_diagnosis = diag
+                self._status_message = f"{short_msg}! شروع تلاش مجدد نامحدود (تلاش ۱)..."
+        self._notify()
+
+    def shutdown(self):
+        self._stop_threads.set()
+        self.disconnect()
