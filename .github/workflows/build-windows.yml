@@ -1,4 +1,4 @@
-name: Build ProxyNet v1.2.3 Windows Installer
+name: Build ProxyNet v1.3.0 Windows Installer
 
 on:
   push:
@@ -83,6 +83,67 @@ jobs:
             "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs"
           )
 
+      - name: Download Optional Built-in Tunnel Cores (WARP-Plus, Usque, Tor)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          New-Item -ItemType Directory -Force -Path "assets/core/plugins" | Out-Null
+          $headers = @{ "User-Agent" = "ProxyNet-Builder" }
+          if ($env:GH_TOKEN) { $headers["Authorization"] = "Bearer $($env:GH_TOKEN)" }
+
+          # 1. warp-plus (WARP, Gool, Psiphon-over-WARP)
+          try {
+            $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/bepass-org/warp-plus/releases/latest" -Headers $headers -TimeoutSec 20
+            $asset = $rel.assets | Where-Object { $_.name -match "windows" -and $_.name -match "amd64" -and $_.name -match "\.zip$" } | Select-Object -First 1
+            if ($asset) {
+              Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "warp_plus.zip" -TimeoutSec 60
+              Expand-Archive -Path "warp_plus.zip" -DestinationPath "warp_tmp" -Force
+              $exe = Get-ChildItem -Path "warp_tmp" -Filter "warp-plus.exe" -Recurse | Select-Object -First 1
+              if ($exe) {
+                New-Item -ItemType Directory -Force -Path "assets/core/plugins/warp-plus" | Out-Null
+                Copy-Item -Path $exe.FullName -Destination "assets/core/plugins/warp-plus/warp-plus.exe" -Force
+                Write-Host "OK: Bundled warp-plus.exe ($($rel.tag_name))"
+              }
+            }
+          } catch {
+            Write-Host "Warning: Skipped warp-plus download ($($_.Exception.Message))"
+          }
+
+          # 2. usque (Cloudflare MASQUE)
+          try {
+            $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/Diniboy1123/usque/releases/latest" -Headers $headers -TimeoutSec 20
+            $asset = $rel.assets | Where-Object { $_.name -match "windows" -and $_.name -match "amd64" -and $_.name -match "\.zip$" } | Select-Object -First 1
+            if ($asset) {
+              Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "usque.zip" -TimeoutSec 60
+              Expand-Archive -Path "usque.zip" -DestinationPath "usque_tmp" -Force
+              $exe = Get-ChildItem -Path "usque_tmp" -Filter "usque.exe" -Recurse | Select-Object -First 1
+              if ($exe) {
+                New-Item -ItemType Directory -Force -Path "assets/core/plugins/usque" | Out-Null
+                Copy-Item -Path $exe.FullName -Destination "assets/core/plugins/usque/usque.exe" -Force
+                Write-Host "OK: Bundled usque.exe ($($rel.tag_name))"
+              }
+            }
+          } catch {
+            Write-Host "Warning: Skipped usque download ($($_.Exception.Message))"
+          }
+
+          # 3. Tor Expert Bundle (tor.exe + pluggable transports + pt_config.json)
+          try {
+            $page = (Invoke-WebRequest -Uri "https://www.torproject.org/download/tor/" -TimeoutSec 25).Content
+            $m = [regex]::Match($page, 'https://dist\.torproject\.org/torbrowser/[^"\s]+tor-expert-bundle-windows-x86_64-[^"\s]+\.tar\.gz')
+            if ($m.Success) {
+              Invoke-WebRequest -Uri $m.Value -OutFile "tor_bundle.tar.gz" -TimeoutSec 120
+              New-Item -ItemType Directory -Force -Path "assets/core/plugins/tor" | Out-Null
+              tar -xzf "tor_bundle.tar.gz" -C "assets/core/plugins/tor"
+              if (Test-Path "assets/core/plugins/tor/tor/tor.exe") {
+                Write-Host "OK: Bundled Tor Expert Bundle from $($m.Value)"
+              }
+            }
+          } catch {
+            Write-Host "Warning: Skipped Tor Expert Bundle download ($($_.Exception.Message))"
+          }
+
       - name: Run Automated Smoke Tests
         shell: pwsh
         run: python scripts/smoke_test.py
@@ -95,7 +156,7 @@ jobs:
       - name: Create Portable ZIP
         shell: pwsh
         run: |
-          Compress-Archive -Path "dist/ProxyNet/*" -DestinationPath "release/ProxyNet-Portable-v1.2.3-Win64.zip" -Force
+          Compress-Archive -Path "dist/ProxyNet/*" -DestinationPath "release/ProxyNet-Portable-v1.3.0-Win64.zip" -Force
 
       - name: Build Windows 10/11 Setup Installer (Inno Setup)
         shell: pwsh
@@ -114,7 +175,7 @@ jobs:
             $content = Get-Content $issPath -Raw
             $content = $content -replace "ProxyBridgePro", "ProxyNet"
             $content = $content -replace "ProxyBridge Pro", "ProxyNet"
-            $content = $content -replace "1\.0\.0|1\.1\.0|1\.2\.0|1\.2\.1|1\.2\.2", "1.2.3"
+            $content = $content -replace "1\.0\.0|1\.1\.0|1\.2\.0|1\.2\.1|1\.2\.2|1\.2\.3", "1.3.0"
             Set-Content -Path $issPath -Value $content -Encoding UTF8
           }
 
@@ -129,12 +190,13 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2.3
-          name: "ProxyNet v1.2.3 (Zero-PowerShell Firewall & Unlimited Traffic Reconnect)"
+          tag_name: v1.3.0
+          name: "ProxyNet v1.3.0 (WARP / Gool / MASQUE / Tor / Psiphon)"
           make_latest: true
           body: |
-            ## ProxyNet v1.2.3 for Windows 10 & 11 (64-bit)
+            ## ProxyNet v1.3.0 for Windows 10 & 11 (64-bit)
 
+            - **صفحه جدید «سرویس‌های داخلی»:** پشتیبانی از کلادفلر (**WARP**، **Gool**، **MASQUE**)، شبکه **Tor** (مستقیم + پل‌های پیش‌فرض Snowflake / obfs4 / WebTunnel / meek-azure) و **سایفون** (روی WARP و پورت محلی Psiphon3)
             - **رفع قطعی مشکل مسدود شدن TCP روی فایروال Public:** حالت پیش‌فرض `gvisor` + ثبت خودکار قانون `profile=any` در نصاب و پیش از هر اتصال
             - **خروج تمیز `sing-box` و جلوگیری از ماندن `sing-tun Tunnel`:** ارسال `CTRL_C_EVENT` و انتظار واقعی برای آماده شدن TUN (`started at`)
             - **هشدار خودکار تداخل VPNهای فعال** (مثل Windscribe)
@@ -144,8 +206,8 @@ jobs:
             - **نمایش خودکار نام فارسی کشور، پرچم SVG و IP عمومی**
             - **تب عیب‌یابی خودکار و کپی گزارش خطا**
 
-            - **نسخه نصبی ویندوز:** `ProxyNet-Setup-v1.2.3-Win64.exe`
-            - **نسخه پرتابل:** `ProxyNet-Portable-v1.2.3-Win64.zip`
+            - **نسخه نصبی ویندوز:** `ProxyNet-Setup-v1.3.0-Win64.exe`
+            - **نسخه پرتابل:** `ProxyNet-Portable-v1.3.0-Win64.zip`
           files: |
-            release/ProxyNet-Setup-v1.2.3-Win64.exe
-            release/ProxyNet-Portable-v1.2.3-Win64.zip
+            release/ProxyNet-Setup-v1.3.0-Win64.exe
+            release/ProxyNet-Portable-v1.3.0-Win64.zip
