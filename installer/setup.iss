@@ -1,6 +1,6 @@
 [Setup]
 AppName=ProxyNet
-AppVersion=1.2.3
+AppVersion=1.3.0
 AppPublisher=Javad2420
 DefaultDirName={autopf}\ProxyNet
 DefaultGroupName=ProxyNet
@@ -8,7 +8,7 @@ UninstallDisplayIcon={app}\ProxyNet.exe
 Compression=lzma2
 SolidCompression=yes
 OutputDir=..\release
-OutputBaseFilename=ProxyNet-Setup-v1.2.3-Win64
+OutputBaseFilename=ProxyNet-Setup-v1.3.0-Win64
 SetupIconFile=..\assets\icon.ico
 PrivilegesRequired=admin
 CloseApplications=yes
