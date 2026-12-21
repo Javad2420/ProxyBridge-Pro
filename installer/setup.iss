@@ -1,40 +1,34 @@
-#define MyAppName "ProxyBridge Pro"
-#define MyAppVersion "1.0.0"
-#define MyAppPublisher "ProxyBridge Pro"
-#define MyAppExeName "ProxyBridgePro.exe"
-
 [Setup]
-AppId={{7E8F9C32-4B21-4E56-91A2-8D94C0B1E540}
-AppName={#MyAppName}
-AppVersion={#MyAppVersion}
-AppPublisher={#MyAppPublisher}
-DefaultDirName={autopf}\{#MyAppName}
-DefaultGroupName={#MyAppName}
-DisableProgramGroupPage=yes
-OutputDir=..\release
-OutputBaseFilename=ProxyBridgePro-Setup-v{#MyAppVersion}-Win64
-SetupIconFile=..\assets\icon.ico
-Compression=lzma2/ultra64
+AppName=ProxyNet
+AppVersion=1.2.3
+AppPublisher=Javad2420
+DefaultDirName={autopf}\ProxyNet
+DefaultGroupName=ProxyNet
+UninstallDisplayIcon={app}\ProxyNet.exe
+Compression=lzma2
 SolidCompression=yes
-WizardStyle=modern
+OutputDir=..\release
+OutputBaseFilename=ProxyNet-Setup-v1.2.3-Win64
+SetupIconFile=..\assets\icon.ico
 PrivilegesRequired=admin
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
-UninstallDisplayIcon={app}\{#MyAppExeName}
-
-[Languages]
-Name: "english"; MessagesFile: "compiler:Default.isl"
-Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
+CloseApplications=yes
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "..\dist\ProxyBridgePro\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\ProxyNet\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{group}\ProxyNet"; Filename: "{app}\ProxyNet.exe"
+Name: "{userdesktop}\ProxyNet"; Filename: "{app}\ProxyNet.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runascurrentuser
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""sing-tun ({app}\_internal\assets\core\sing-box.exe)"""; Flags: runhidden waituntilterminated; StatusMsg: "Cleaning old firewall rules..."
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""ProxyNet sing-box Inbound"""; Flags: runhidden waituntilterminated; StatusMsg: "Updating Windows Firewall rule..."
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""ProxyNet sing-box Inbound"" dir=in action=allow program=""{app}\_internal\assets\core\sing-box.exe"" protocol=any profile=any enable=yes"; Flags: runhidden waituntilterminated; StatusMsg: "Allowing ProxyNet core in Windows Firewall..."
+Filename: "{app}\ProxyNet.exe"; Description: "{cm:LaunchProgram,ProxyNet}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""ProxyNet sing-box Inbound"""; Flags: runhidden; RunOnceId: "RemoveProxyNetFirewallRule"
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""sing-tun ({app}\_internal\assets\core\sing-box.exe)"""; Flags: runhidden; RunOnceId: "RemoveProxyNetLegacyFirewallRule"
