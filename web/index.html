@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ProxyNet v1.2.3</title>
+  <title>ProxyNet v1.3.0</title>
   <style>
     :root {
       --bg: #0b1120;
@@ -113,6 +113,23 @@
       padding: 12px; font-size: 12px; color: #cbd5e1; max-height: 280px;
       overflow: auto; direction: ltr; text-align: left; white-space: pre-wrap; user-select: text;
     }
+
+    .srv-card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; margin-bottom: 14px; }
+    .srv-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; gap: 10px; }
+    .badge-ok { background: rgba(16,185,129,0.16); color: #34d399; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .badge-miss { background: rgba(245,158,11,0.16); color: #fbbf24; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .srv-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 10px; }
+    .srv-row-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 10px; }
+    .srv-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .btn-primary-sm {
+      background: linear-gradient(135deg, #0ea5e9, #2563eb); color: #fff; border: none;
+      padding: 9px 15px; border-radius: 9px; font-size: 13px; font-weight: 700; cursor: pointer;
+    }
+    .btn-primary-sm.purple { background: linear-gradient(135deg, #8b5cf6, #6d28d9); }
+    .btn-primary-sm.orange { background: linear-gradient(135deg, #f97316, #ea580c); }
+    .btn-primary-sm.teal { background: linear-gradient(135deg, #14b8a6, #0d9488); }
+    .subbox { background: var(--card-2); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-top: 10px; }
+    .prov-chip { display: inline-block; margin-top: 6px; font-size: 12px; color: #38bdf8; background: rgba(56,189,248,0.12); padding: 3px 10px; border-radius: 8px; }
   </style>
 </head>
 <body>
@@ -122,11 +139,12 @@
         <div class="brand-badge">PN</div>
         <div>
           <div style="font-weight:800;font-size:16px;">ProxyNet</div>
-          <div style="font-size:11px;color:var(--muted);">نسخه ۱.۲.۳ پایدار</div>
+          <div style="font-size:11px;color:var(--muted);">نسخه ۱.۳.۰ (چندسرویسه)</div>
         </div>
       </div>
       <nav class="nav">
         <button class="active" onclick="switchTab('dash', this)">داشبورد و اتصال</button>
+        <button onclick="switchTab('services', this); refreshPluginsUI();">سرویس‌های داخلی (WARP/Tor)</button>
         <button onclick="switchTab('bypass', this)">بایپس برنامه‌ها</button>
         <button onclick="switchTab('settings', this)">تنظیمات و خودکارسازی</button>
         <button onclick="switchTab('diag', this); refreshDiagnostics();">عیب‌یابی خودکار و گزارش</button>
@@ -143,6 +161,7 @@
             <div id="statusPill" class="status-pill"><span class="dot"></span><span id="statusText">آماده اتصال</span></div>
             <h2 style="margin:10px 0 4px;font-size:18px;" id="headlineText">پروکسی غیرفعال است</h2>
             <div style="font-size:13px;color:var(--muted);" id="subStatusText">برای هدایت ترافیک ویندوز روی دکمه اتصال کلیک کنید.</div>
+            <div class="prov-chip" id="activeProviderChip">سرویس انتخابی: پروکسی دستی</div>
           </div>
           <button id="mainConnectBtn" class="connect-btn" onclick="toggleConnect()">اتصال به پروکسی</button>
         </div>
@@ -185,8 +204,180 @@
           </div>
         </div>
         <div style="margin-top:12px;display:flex;justify-content:flex-end;">
-          <button class="btn-secondary" onclick="saveQuickProxy()">ذخیره تنظیمات پروکسی</button>
+          <button class="btn-secondary" onclick="saveQuickProxy()" style="margin-left:8px;">ذخیره تنظیمات</button>
+          <button class="btn-primary-sm" onclick="connectCustomProxy()">اتصال با این پروکسی دستی</button>
         </div>
+      </div>
+    </section>
+
+    <section id="tab-services" class="section">
+      <!-- کارت ۱: کلادفلر WARP / Gool / MASQUE -->
+      <div class="srv-card">
+        <div class="srv-head">
+          <div>
+            <h3 style="margin:0;font-size:16px;">کلادفلر (Cloudflare — WARP / Gool / MASQUE)</h3>
+            <div style="font-size:12px;color:var(--muted);margin-top:2px;">اتصال کل ترافیک ویندوز از طریق هسته‌های warp-plus و usque (بدون نیاز به سرور پروکسی جدا)</div>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <span id="badgeWarp" class="badge-miss">warp-plus: در حال بررسی</span>
+            <span id="badgeUsque" class="badge-miss">usque: در حال بررسی</span>
+          </div>
+        </div>
+
+        <div class="srv-row-3">
+          <div>
+            <label>Endpoint دلخواه (اختیاری)</label>
+            <input id="warpEndpoint" type="text" dir="ltr" placeholder="162.159.192.1:2408" />
+          </div>
+          <div>
+            <label>کلید لایسنس WARP+ (اختیاری)</label>
+            <input id="warpKey" type="text" dir="ltr" placeholder="خالی = حساب رایگان خودکار" />
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;padding-top:18px;">
+            <input type="checkbox" class="sw" id="swWarpScan" checked />
+            <span style="font-size:12px;">اسکن خودکار IP تمیز (--scan)</span>
+          </div>
+        </div>
+
+        <div class="srv-actions">
+          <button class="btn-primary-sm orange" onclick="startProvider('warp')">اتصال با WARP</button>
+          <button class="btn-primary-sm orange" onclick="startProvider('gool')">اتصال با Gool (وارپ در وارپ)</button>
+        </div>
+
+        <div class="subbox">
+          <div style="font-size:13px;font-weight:700;margin-bottom:8px;">پروتکل MASQUE (HTTP/3 کلادفلر)</div>
+          <div class="srv-row-3">
+            <div>
+              <label>روش اجرا</label>
+              <select id="masqueMode">
+                <option value="usque">هسته داخلی usque.exe</option>
+                <option value="external">پورت محلی warp-cli (نصب‌شده)</option>
+              </select>
+            </div>
+            <div>
+              <label>پورت محلی (در حالت warp-cli)</label>
+              <input id="masqueExtPort" type="number" dir="ltr" value="40000" />
+            </div>
+            <div>
+              <label>آرگومان اضافی usque (اختیاری)</label>
+              <input id="masqueExtraArgs" type="text" dir="ltr" placeholder="مثلاً -n ..." />
+            </div>
+          </div>
+          <button class="btn-primary-sm" onclick="startProvider('masque')">اتصال با MASQUE</button>
+        </div>
+      </div>
+
+      <!-- کارت ۲: تور (Tor) -->
+      <div class="srv-card">
+        <div class="srv-head">
+          <div>
+            <h3 style="margin:0;font-size:16px;">شبکه تور (Tor — پروتکل‌های پیش‌فرض)</h3>
+            <div style="font-size:12px;color:var(--muted);margin-top:2px;">پشتیبانی از اتصال مستقیم و پل‌های پیش‌فرض رسمی Tor Expert Bundle (پاسخ‌دهی ممکن است ۱۵ تا ۴۵ ثانیه طول بکشد)</div>
+          </div>
+          <span id="badgeTor" class="badge-miss">tor: در حال بررسی</span>
+        </div>
+
+        <div class="srv-row-3">
+          <div>
+            <label>روش اجرا</label>
+            <select id="torMode">
+              <option value="bundled">هسته داخلی Tor Expert Bundle</option>
+              <option value="external">پورت محلی Tor Browser (9150)</option>
+            </select>
+          </div>
+          <div>
+            <label>پروتکل / پل اتصال</label>
+            <select id="torProtocol">
+              <option value="snowflake">Snowflake (پیش‌فرض)</option>
+              <option value="obfs4">obfs4 (پیش‌فرض)</option>
+              <option value="webtunnel">WebTunnel (پیش‌فرض)</option>
+              <option value="meek_azure">meek-azure (پیش‌فرض)</option>
+              <option value="direct">مستقیم (بدون پل)</option>
+              <option value="custom">پل سفارشی (کادر زیر)</option>
+            </select>
+          </div>
+          <div>
+            <label>پورت محلی (در حالت Tor Browser)</label>
+            <input id="torExtPort" type="number" dir="ltr" value="9150" />
+          </div>
+        </div>
+
+        <label>پل‌های سفارشی (اختیاری — اگر خالی بماند از پل‌های رسمی داخل pt_config.json استفاده می‌شود):</label>
+        <textarea id="torBridges" rows="3" dir="ltr" placeholder="Bridge obfs4 ..."></textarea>
+
+        <div class="srv-actions" style="align-items:center;justify-content:space-between;">
+          <button class="btn-primary-sm purple" onclick="startProvider('tor')">اتصال با Tor</button>
+          <span id="torBridgeInfo" style="font-size:11px;color:var(--muted);"></span>
+        </div>
+      </div>
+
+      <!-- کارت ۳: سایفون (Psiphon) -->
+      <div class="srv-card">
+        <div class="srv-head">
+          <div>
+            <h3 style="margin:0;font-size:16px;">سایفون (Psiphon)</h3>
+            <div style="font-size:12px;color:var(--muted);margin-top:2px;">اجرای سایفون روی تونل کلادفلر (بدون نیاز به کانفیگ) یا اتصال به برنامه Psiphon3 نصب‌شده روی ویندوز</div>
+          </div>
+          <span id="badgePsiphon" class="badge-miss">نیازمند warp-plus یا Psiphon3</span>
+        </div>
+
+        <div class="srv-row">
+          <div class="subbox" style="margin-top:0;">
+            <div style="font-size:13px;font-weight:700;margin-bottom:8px;">۱. سایفون روی کلادفلر (پیشنهادی)</div>
+            <label>کشور خروجی</label>
+            <select id="psiphonCountry" style="margin-bottom:10px;">
+              <option value="">خودکار (Auto)</option>
+              <option value="DE">آلمان (DE)</option>
+              <option value="NL">هلند (NL)</option>
+              <option value="US">آمریکا (US)</option>
+              <option value="GB">انگلستان (GB)</option>
+              <option value="FR">فرانسه (FR)</option>
+              <option value="AT">اتریش (AT)</option>
+              <option value="CH">سوئیس (CH)</option>
+              <option value="SE">سوئد (SE)</option>
+              <option value="FI">فنلاند (FI)</option>
+              <option value="CA">کانادا (CA)</option>
+              <option value="IT">ایتالیا (IT)</option>
+              <option value="ES">اسپانیا (ES)</option>
+              <option value="PL">لهستان (PL)</option>
+              <option value="JP">ژاپن (JP)</option>
+              <option value="SG">سنگاپور (SG)</option>
+            </select>
+            <button class="btn-primary-sm teal" onclick="startProvider('psiphon_cfon')">اتصال با سایفون (روی WARP)</button>
+          </div>
+
+          <div class="subbox" style="margin-top:0;">
+            <div style="font-size:13px;font-weight:700;margin-bottom:8px;">۲. اتصال به برنامه Psiphon3 محلی</div>
+            <div class="srv-row" style="margin-bottom:10px;">
+              <div>
+                <label>پروتکل پورت محلی</label>
+                <select id="psiphonLocalType">
+                  <option value="socks">SOCKS5</option>
+                  <option value="http">HTTP / HTTPS</option>
+                </select>
+              </div>
+              <div>
+                <label>شماره پورت</label>
+                <input id="psiphonLocalPort" type="number" dir="ltr" value="1080" />
+              </div>
+            </div>
+            <button class="btn-primary-sm teal" onclick="startProvider('psiphon_local')">اتصال به سایفون محلی</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- مدیریت پوشه هسته‌ها و لاگ زنده -->
+      <div class="srv-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div style="font-size:12px;color:var(--muted);">
+            اگر هر یک از هسته‌ها در ساخت خودکار دانلود نشده باشد، می‌توانید فایل exe آن را در پوشه <b>plugins</b> کپی کرده و دوباره بررسی کنید.
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn-secondary" onclick="openPluginsFolder()">باز کردن پوشه هسته‌ها (plugins)</button>
+            <button class="btn-secondary" onclick="refreshPluginsUI()">بررسی مجدد فایل‌ها و لاگ</button>
+          </div>
+        </div>
+        <pre id="pluginLogsBox" class="logbox" style="margin-top:10px;max-height:160px;">هنوز لاگی از سرویس‌های داخلی ثبت نشده است.</pre>
       </div>
     </section>
 
@@ -370,6 +561,24 @@
         document.getElementById('bypassAppsInput').value = (cfg.bypass_apps || []).join('\n');
       }
 
+      const provChip = document.getElementById('activeProviderChip');
+      if (provChip) provChip.textContent = 'سرویس انتخابی: ' + (st.active_provider_label || 'پروکسی دستی');
+      if (st.plugins) applyPluginsBadges(st.plugins);
+      if (document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA' && document.activeElement.tagName !== 'SELECT') {
+        document.getElementById('warpEndpoint').value = cfg.warp_endpoint || '';
+        document.getElementById('warpKey').value = cfg.warp_key || '';
+        document.getElementById('swWarpScan').checked = cfg.warp_scan !== false;
+        document.getElementById('masqueMode').value = cfg.masque_mode || 'usque';
+        document.getElementById('masqueExtPort').value = cfg.masque_external_port || 40000;
+        document.getElementById('masqueExtraArgs').value = cfg.masque_extra_args || '';
+        document.getElementById('torMode').value = cfg.tor_mode || 'bundled';
+        document.getElementById('torProtocol').value = cfg.tor_protocol || 'snowflake';
+        document.getElementById('torExtPort').value = cfg.tor_external_port || 9150;
+        document.getElementById('torBridges').value = cfg.tor_bridges || '';
+        document.getElementById('psiphonCountry').value = cfg.psiphon_country || '';
+        document.getElementById('psiphonLocalType').value = cfg.psiphon_local_type || 'socks';
+        document.getElementById('psiphonLocalPort').value = cfg.psiphon_local_port || 1080;
+      }
       document.getElementById('swAutoReconnect').checked = cfg.auto_reconnect !== false;
       document.getElementById('swTrafficWatchdog').checked = cfg.traffic_watchdog !== false;
       document.getElementById('swStartup').checked = !!cfg.start_with_windows;
@@ -386,7 +595,9 @@
       if (st === 'connected' || st === 'connecting' || st === 'reconnecting') {
         await window.pywebview.api.disconnect();
       } else {
-        await saveQuickProxy();
+        if (!currentState || !currentState.active_provider || currentState.active_provider === 'custom') {
+          await saveQuickProxy();
+        }
         await window.pywebview.api.connect();
       }
     }
@@ -457,6 +668,71 @@
 
     function minimizeToTray() {
       if (window.pywebview) window.pywebview.api.hide_to_tray();
+    }
+
+
+    function applyPluginsBadges(p) {
+      const setB = (id, ok, txtOk, txtMiss) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.className = ok ? 'badge-ok' : 'badge-miss';
+        el.textContent = ok ? txtOk : txtMiss;
+      };
+      setB('badgeWarp', p.warp_plus_ready, 'warp-plus: آماده', 'warp-plus: یافت نشد');
+      setB('badgeUsque', p.usque_ready, 'usque: آماده', 'usque: یافت نشد');
+      setB('badgeTor', p.tor_ready, 'tor: آماده', 'tor: یافت نشد');
+      setB('badgePsiphon', p.warp_plus_ready || p.psiphon_core_ready, 'سایفون (WARP): آماده', 'فقط حالت محلی Psiphon3');
+      const info = document.getElementById('torBridgeInfo');
+      if (info && p.tor_bridge_counts) {
+        const c = p.tor_bridge_counts;
+        info.textContent = `پل‌های پیش‌فرض شناسایی‌شده: Snowflake (${c.snowflake}) | obfs4 (${c.obfs4}) | WebTunnel (${c.webtunnel})`;
+      }
+    }
+
+    async function refreshPluginsUI() {
+      if (!window.pywebview) return;
+      const res = await window.pywebview.api.get_plugins_status();
+      if (res && res.status) applyPluginsBadges(res.status);
+      const box = document.getElementById('pluginLogsBox');
+      if (box) box.textContent = (res && res.logs) ? res.logs : 'هنوز لاگی از سرویس‌های داخلی ثبت نشده است.';
+    }
+
+    async function openPluginsFolder() {
+      if (window.pywebview) await window.pywebview.api.open_plugins_folder();
+    }
+
+    function collectServiceSettings() {
+      return {
+        warp_endpoint: document.getElementById('warpEndpoint').value.trim(),
+        warp_key: document.getElementById('warpKey').value.trim(),
+        warp_scan: document.getElementById('swWarpScan').checked,
+        masque_mode: document.getElementById('masqueMode').value,
+        masque_external_port: parseInt(document.getElementById('masqueExtPort').value || '40000', 10),
+        masque_extra_args: document.getElementById('masqueExtraArgs').value.trim(),
+        tor_mode: document.getElementById('torMode').value,
+        tor_protocol: document.getElementById('torProtocol').value,
+        tor_external_port: parseInt(document.getElementById('torExtPort').value || '9150', 10),
+        tor_bridges: document.getElementById('torBridges').value.trim(),
+        psiphon_country: document.getElementById('psiphonCountry').value,
+        psiphon_local_type: document.getElementById('psiphonLocalType').value,
+        psiphon_local_port: parseInt(document.getElementById('psiphonLocalPort').value || '1080', 10)
+      };
+    }
+
+    async function startProvider(provider) {
+      if (!window.pywebview) return;
+      const extra = collectServiceSettings();
+      switchTab('dash', document.querySelector('.nav button'));
+      await window.pywebview.api.connect_provider(provider, extra);
+    }
+
+    async function connectCustomProxy() {
+      if (!window.pywebview) return;
+      await window.pywebview.api.connect_provider('custom', {
+        proxy_type: document.getElementById('proxyType').value,
+        proxy_host: document.getElementById('proxyHost').value.trim(),
+        proxy_port: parseInt(document.getElementById('proxyPort').value || '8080', 10)
+      });
     }
 
     window.addEventListener('pywebviewready', async () => {
