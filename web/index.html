@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ProxyNet v1.2.1</title>
+  <title>ProxyNet v1.2.3</title>
   <style>
     :root {
       --bg: #0b1120;
@@ -122,7 +122,7 @@
         <div class="brand-badge">PN</div>
         <div>
           <div style="font-weight:800;font-size:16px;">ProxyNet</div>
-          <div style="font-size:11px;color:var(--muted);">نسخه ۱.۲.۱ خودترمیم</div>
+          <div style="font-size:11px;color:var(--muted);">نسخه ۱.۲.۳ پایدار</div>
         </div>
       </div>
       <nav class="nav">
@@ -207,8 +207,12 @@
       <div class="card">
         <h3 style="margin:0 0 10px;font-size:16px;">خودکارسازی، استارتاپ و حفاظت</h3>
         <div class="toggle-row">
-          <div><div class="toggle-title">اتصال مجدد خودکار (Auto-Reconnect)</div><div class="toggle-desc">در صورت قطع پروکسی، برنامه بارها خودکار برای اتصال مجدد تلاش می‌کند.</div></div>
+          <div><div class="toggle-title">اتصال مجدد خودکار و نامحدود (Auto-Reconnect)</div><div class="toggle-desc">در صورت قطع شدن پروکسی، برنامه به‌طور نامحدود (تا زمان اتصال یا لغو دستی) برای اتصال مجدد تلاش می‌کند.</div></div>
           <input type="checkbox" class="sw" id="swAutoReconnect" onchange="saveToggles()" />
+        </div>
+        <div class="toggle-row">
+          <div><div class="toggle-title">تشخیص قطعی واقعی ترافیک (Traffic Watchdog)</div><div class="toggle-desc">اگر پروکسی ظاهراً وصل باشد اما ترافیک اینترنت عبور نکند (مثلاً قطعی اینترنت گوشی)، به‌طور خودکار قطع و وصل مجدد می‌شود.</div></div>
+          <input type="checkbox" class="sw" id="swTrafficWatchdog" onchange="saveToggles()" />
         </div>
         <div class="toggle-row">
           <div><div class="toggle-title">اجرا هنگام شروع با ویندوز</div><div class="toggle-desc">با بالا آمدن ویندوز، برنامه در نوار کنار ساعت اجرا می‌شود.</div></div>
@@ -314,8 +318,8 @@
         subText.textContent = st.status_message || 'اتصال پایدار است';
         btn.textContent = 'قطع اتصال';
       } else if (status === 'reconnecting') {
-        statusText.textContent = `تلاش مجدد (${st.reconnect_attempt || 1})`;
-        headline.textContent = 'ارتباط قطع شد — در حال خودترمیمی و اتصال مجدد...';
+        statusText.textContent = `تلاش مجدد نامحدود (${st.reconnect_attempt || 1})`;
+        headline.textContent = 'اتصال یا ترافیک قطع شد — تلاش مجدد خودکار (نامحدود)...';
         subText.textContent = st.status_message || '';
         btn.textContent = 'لغو و قطع اتصال';
       } else if (status === 'connecting') {
@@ -336,9 +340,9 @@
       }
 
       const alertEl = document.getElementById('diagAlert');
-      if (st.last_diagnosis && (status === 'error' || status === 'reconnecting')) {
+      if (st.last_diagnosis && (status === 'error' || status === 'reconnecting' || status === 'connected')) {
         alertEl.style.display = 'block';
-        alertEl.textContent = 'تشخیص خودکار علت خطا: ' + st.last_diagnosis;
+        alertEl.style.background = status === 'connected' ? 'rgba(245,158,11,0.12)' : 'rgba(239,68,68,0.12)'; alertEl.style.borderColor = status === 'connected' ? 'rgba(245,158,11,0.35)' : 'rgba(239,68,68,0.35)'; alertEl.style.color = status === 'connected' ? '#fcd34d' : '#fca5a5'; alertEl.textContent = (status === 'connected' ? 'هشدار تداخل شبکه: ' : 'تشخیص خودکار علت خطا: ') + st.last_diagnosis;
       } else {
         alertEl.style.display = 'none';
       }
@@ -366,7 +370,8 @@
         document.getElementById('bypassAppsInput').value = (cfg.bypass_apps || []).join('\n');
       }
 
-      document.getElementById('swAutoReconnect').checked = !!cfg.auto_reconnect;
+      document.getElementById('swAutoReconnect').checked = cfg.auto_reconnect !== false;
+      document.getElementById('swTrafficWatchdog').checked = cfg.traffic_watchdog !== false;
       document.getElementById('swStartup').checked = !!cfg.start_with_windows;
       document.getElementById('swAutoConnectLaunch').checked = !!cfg.auto_connect_on_launch;
       document.getElementById('swMinimizeTray').checked = cfg.minimize_to_tray !== false;
@@ -416,6 +421,7 @@
       if (!window.pywebview) return;
       await window.pywebview.api.save_settings({
         auto_reconnect: document.getElementById('swAutoReconnect').checked,
+        traffic_watchdog: document.getElementById('swTrafficWatchdog').checked,
         start_with_windows: document.getElementById('swStartup').checked,
         auto_connect_on_launch: document.getElementById('swAutoConnectLaunch').checked,
         minimize_to_tray: document.getElementById('swMinimizeTray').checked,
